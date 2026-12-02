@@ -9,7 +9,7 @@
         "expectedShippingDateTime": "2025-01-13T14:05:00Z",
         "expectedShippingDateTimeInUTC": "2025-01-13T13:05:00Z",
         "recommendedShipMethod": "DE_STD",
-        "shippingType": "MARKETPLACE",
+        "shippingType": "Marketplace",
         "recommendedPackages": [
           {
             "weight": {
@@ -122,7 +122,7 @@
               }
             }
           },
-          "chargeType": "TOTAL"
+          "chargeType": "total"
         }
       ],
       "lineItems": [
@@ -211,7 +211,7 @@
                   }
                 }
               },
-              "chargeType": "TOTAL"
+              "chargeType": "total"
             }
           ]
         }
