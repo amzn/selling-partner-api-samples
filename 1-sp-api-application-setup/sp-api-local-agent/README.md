@@ -53,7 +53,7 @@ returns an honest **501 Not Implemented**, and a path outside every implemented 
 **404** — never a fabricated 200. See [Stateful lifecycles](#stateful-lifecycles).
 
 **SP-API knowledge in the loop** — the plugin wires up the two
-[`sp-api-dev-mcp`](../../1-sp-api-application-setup/sp-api-dev-mcp) servers, so the agent looks up real endpoint schemas,
+[`sp-api-dev-mcp`](../sp-api-dev-mcp) servers, so the agent looks up real endpoint schemas,
 parameters, and rate limits instead of recalling them.
 
 **Browser-driven end-to-end testing** — the plugin also wires up
@@ -85,7 +85,7 @@ Claude Code, point the marketplace at the manifest's raw URL (the GitHub `owner/
 shorthand only resolves a manifest at the *repo* root, not a subdirectory):
 
 ```
-/plugin marketplace add https://raw.githubusercontent.com/amzn/selling-partner-api-samples/main/use-cases/sp-api-local-agent/.claude-plugin/marketplace.json
+/plugin marketplace add https://raw.githubusercontent.com/amzn/selling-partner-api-samples/main/1-sp-api-application-setup/sp-api-local-agent/.claude-plugin/marketplace.json
 /plugin install sp-api-app-builder@sp-api-local-agent
 ```
 
@@ -97,7 +97,7 @@ own manifest:
 
 ```bash
 git clone https://github.com/amzn/selling-partner-api-samples.git
-claude plugin marketplace add ./selling-partner-api-samples/use-cases/sp-api-local-agent
+claude plugin marketplace add ./selling-partner-api-samples/1-sp-api-application-setup/sp-api-local-agent
 claude plugin install sp-api-app-builder@sp-api-local-agent
 ```
 
@@ -121,7 +121,7 @@ Symlinking into `~/.claude/skills/` also works and needs no marketplace entry �
 you are developing the plugin itself, since edits apply without reinstalling:
 
 ```bash
-ln -s "$PWD/use-cases/sp-api-local-agent" ~/.claude/skills/sp-api-app-builder
+ln -s "$PWD/1-sp-api-application-setup/sp-api-local-agent" ~/.claude/skills/sp-api-app-builder
 ```
 
 It then resolves as `sp-api-app-builder@skills-dir`. Note that a marketplace install
@@ -406,11 +406,11 @@ observability, and write idempotency.
 
 ## Relationship to other samples
 
-[`auth-lifecycle-management`](../../1-sp-api-application-setup/auth-lifecycle-management) is where the auth architecture
+[`auth-lifecycle-management`](../auth-lifecycle-management) is where the auth architecture
 comes from and remains the reference for the **AWS/serverless** version — CDK, Lambda,
 DynamoDB, Secrets Manager. This project deliberately has no deploy path: it is a local
 application, and "runs on localhost in seconds" is the whole point.
-[`sp-api-dev-mcp`](../../1-sp-api-application-setup/sp-api-dev-mcp) provides the two SP-API MCP servers, and
+[`sp-api-dev-mcp`](../sp-api-dev-mcp) provides the two SP-API MCP servers, and
 [`chrome-devtools-mcp`](https://github.com/ChromeDevTools/chrome-devtools-mcp) provides the
 browser one; this plugin consumes all three and adds no tools of its own.
 

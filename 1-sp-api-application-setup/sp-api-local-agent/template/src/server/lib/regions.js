@@ -1,7 +1,7 @@
 /**
  * SP-API regions, marketplaces, and consent URLs.
  *
- * Harvested from use-cases/auth-lifecycle-management (lambda/index.js:31-77) with two
+ * Harvested from 1-sp-api-application-setup/auth-lifecycle-management (lambda/index.js:31-77) with two
  * fixes: endpoints are overridable by environment variable (the original hardcoded
  * Amazon-internal pre-production hosts), and every marketplace carries its
  * marketplace ID. The original had no marketplace IDs at all and passed country

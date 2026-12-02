@@ -2,7 +2,7 @@
  * SP-API application baseline — local Express server.
  *
  * Replaces the API Gateway + Lambda + DynamoDB + Secrets Manager stack of
- * use-cases/auth-lifecycle-management with a single `node src/server/server.js`.
+ * 1-sp-api-application-setup/auth-lifecycle-management with a single `node src/server/server.js`.
  *
  * This is a multi-user development baseline. Every /api route except the auth endpoints
  * and the public config sits behind a session cookie (src/server/middleware/auth.js).

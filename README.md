@@ -8,14 +8,16 @@ This repository contains sample code in various programming languages for use ca
 > These sample solutions are not supported products in their own right, but educational examples to help our customers use our products for their applications. As our customer, any applications you integrate these examples into should be thoroughly tested, secured, and optimized according to your business's security standards & policies before deploying to production or handling production workloads.
 
 ## Table of Contents
-- [About this Repo](#about-this-repo)
-- [Repository Structure](#repository-structure)
-  - [1. SP-API Application Setup](#1-sp-api-application-setup)
-  - [2. Product Listings Management](#2-product-listings-management)
-  - [3. Code Recipes](#3-code-recipes)
-- [Learning Resources](#learning-resources)
-- [Security](#security)
-- [License](#license)
+- [Amazon Selling Partner API Samples](#amazon-selling-partner-api-samples)
+  - [Table of Contents](#table-of-contents)
+  - [About this Repo](#about-this-repo)
+  - [Repository Structure](#repository-structure)
+    - [1. SP-API Application Setup](#1-sp-api-application-setup)
+    - [2. Product Listings Management](#2-product-listings-management)
+    - [3. Code Recipes](#3-code-recipes)
+  - [Learning Resources](#learning-resources)
+  - [Security](#security)
+  - [License](#license)
 
 ## About this Repo
 This repository contains sample solutions, developer tools (including MCP servers and a local sandbox), and code recipes for the Selling Partner API. Content is organized into numbered top-level folders that group samples by topic, so you can start with application setup and move on to specific business use cases.
@@ -34,6 +36,7 @@ selling-partner-api-samples/
 │   ├── local-ai-sandbox/
 │   ├── notifications/
 │   ├── sp-api-dev-mcp/
+│   ├── sp-api-local-agent/
 │   └── website-authorization/
 ├── 2-product-listings-management/
 │   ├── aplus-content-manager/
@@ -52,6 +55,7 @@ Samples and tools for building, authorizing, testing, and operating an SP-API ap
 | ------ | ----------- |
 | [Local MCP for SP-API](1-sp-api-application-setup/sp-api-dev-mcp) | A local MCP server that bundles SP-API developer tools into a single npm package, including the [Developer Assistant MCP server](1-sp-api-application-setup/sp-api-dev-mcp/sp-api-dev-assistant-mcp-server) (API execution, catalog exploration, migration assistance, code generation, documentation search) and the [Workflow MCP server](1-sp-api-application-setup/sp-api-dev-mcp/sp-api-workflow-mcp) (build and run SP-API workflows from natural language). |
 | [Sample AI Sandbox](1-sp-api-application-setup/local-ai-sandbox) | A local development tool for testing SP-API integrations before deploying to production. It validates requests against SP-API OpenAPI schemas and serves responses from deterministic, local operation handlers backed by an in-process database. |
+| [Local Agent](1-sp-api-application-setup/sp-api-local-agent) | A Claude Code plugin that scaffolds a local SP-API application (React and Express) with a complete LWA auth baseline, and runs it against an offline sandbox: an LWA token stub plus a stateful mock of the Reports, Orders, Fulfillment Inbound, and Shipping APIs. No credentials are required. It includes a subagent and skills for extending the app toward a business scenario, and wires up the [Local MCP for SP-API](1-sp-api-application-setup/sp-api-dev-mcp) servers and Chrome DevTools MCP for browser-driven testing. |
 | [Data Kiosk MCP Server](1-sp-api-application-setup/amazon-data-kiosk-mcp-server) | An MCP server that lets AI assistants query the Data Kiosk API to analyze seller and vendor data. |
 | [Authorization Lifecycle Management](1-sp-api-application-setup/auth-lifecycle-management) | A guide and sample implementation for managing SP-API authorization, from initial setup to credential rotation. |
 | [Website Authorization](1-sp-api-application-setup/website-authorization) | A sample implementation of the OAuth website authorization workflow based on Login with Amazon. |

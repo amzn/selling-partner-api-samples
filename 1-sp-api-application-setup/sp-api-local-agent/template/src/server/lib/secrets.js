@@ -1,7 +1,7 @@
 /**
  * Application credentials and endpoint configuration.
  *
- * Replaces AWS Secrets Manager from use-cases/auth-lifecycle-management with
+ * Replaces AWS Secrets Manager from 1-sp-api-application-setup/auth-lifecycle-management with
  * environment variables loaded from .env (via `node --env-file`).
  *
  * Local development only. See the plugin's harden-integration skill for moving to a

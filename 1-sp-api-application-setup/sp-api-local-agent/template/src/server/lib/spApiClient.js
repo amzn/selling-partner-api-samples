@@ -1,7 +1,7 @@
 /**
  * SP-API client: LWA token acquisition, caching, and signed requests.
  *
- * Harvested from use-cases/auth-lifecycle-management, where the same LWA call was
+ * Harvested from 1-sp-api-application-setup/auth-lifecycle-management, where the same LWA call was
  * hand-rolled in five places with no caching. Consolidated here as the single
  * source of truth for token handling.
  *

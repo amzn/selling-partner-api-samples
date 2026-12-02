@@ -1,6 +1,6 @@
 /**
  * JSON-file store: the local stand-in for the three DynamoDB tables in
- * use-cases/auth-lifecycle-management (partners, oauth state, token history).
+ * 1-sp-api-application-setup/auth-lifecycle-management (partners, oauth state, token history).
  *
  * Deliberately simple. Writes are serialized through a promise chain and written
  * atomically via a temp file + rename, which is enough for single-process local
