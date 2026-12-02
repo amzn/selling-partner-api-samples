@@ -1,0 +1,32 @@
+{
+  "mcpServers": {
+    "sp-api-dev-assistant": {
+      "command": "npx",
+      "args": ["-y", "@amazon-sp-api-release/sp-api-dev-mcp@1.0.4", "sp-api-dev-assistant-mcp-server"],
+      "env": {
+        "SP_API_CLIENT_ID": "${SP_API_CLIENT_ID:-mock-client-id}",
+        "SP_API_CLIENT_SECRET": "${SP_API_CLIENT_SECRET:-mock-client-secret}",
+        "SP_API_REFRESH_TOKEN": "${SP_API_REFRESH_TOKEN:-mock-refresh-token}",
+        "SP_API_REGION": "${SP_API_REGION:-NA}",
+        "SP_API_BASE_URL": "${SP_API_BASE_URL:-http://localhost:9120}",
+        "SP_API_OAUTH_URL": "${SP_API_OAUTH_URL:-http://localhost:9110/auth/o2/token}"
+      }
+    },
+    "sp-api-workflow": {
+      "command": "npx",
+      "args": ["-y", "@amazon-sp-api-release/sp-api-dev-mcp@1.0.4", "sp-api-workflow-mcp-server"],
+      "env": {
+        "SP_API_CLIENT_ID": "${SP_API_CLIENT_ID:-mock-client-id}",
+        "SP_API_CLIENT_SECRET": "${SP_API_CLIENT_SECRET:-mock-client-secret}",
+        "SP_API_REFRESH_TOKEN": "${SP_API_REFRESH_TOKEN:-mock-refresh-token}",
+        "SP_API_REGION": "${SP_API_REGION:-NA}",
+        "SP_API_BASE_URL": "${SP_API_BASE_URL:-http://localhost:9120}",
+        "SP_API_OAUTH_URL": "${SP_API_OAUTH_URL:-http://localhost:9110/auth/o2/token}"
+      }
+    },
+    "chrome-devtools": {
+      "command": "npx",
+      "args": ["-y", "chrome-devtools-mcp@1.7.0"]
+    }
+  }
+}

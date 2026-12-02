@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+/**
+ * One-line sandbox status for the subagent status line.
+ *
+ * Reports which local servers are answering, so the mode shown can never disagree with
+ * what is actually running. Always exits 0 and prints one line — a status line that
+ * errors or blocks is worse than no status line, so every probe is short-timeout and
+ * every failure degrades to "sandbox: down".
+ */
+
+const TARGETS = [
+  { label: "lwa", port: Number(process.env.LWA_STUB_PORT || 9110) },
+  { label: "api", port: Number(process.env.SANDBOX_API_PORT || process.env.REPLAY_MOCK_PORT || 9120) },
+];
+
+async function probe({ label, port }) {
+  try {
+    const response = await fetch(`http://localhost:${port}/health`, {
+      signal: AbortSignal.timeout(400),
+    });
+    if (!response.ok) return { label, up: false };
+    return { label, up: true, info: await response.json() };
+  } catch {
+    return { label, up: false };
+  }
+}
+
+const results = await Promise.all(TARGETS.map(probe));
+const up = results.filter((r) => r.up);
+
+if (up.length === TARGETS.length) {
+  const operations = up.find((r) => r.info?.operations)?.info?.operations;
+  console.log(`sp-api sandbox: up${operations ? ` · ${operations} endpoints` : ""}`);
+} else if (up.length) {
+  console.log(`sp-api sandbox: partial (${up.map((r) => r.label).join(", ")} up)`);
+} else {
+  console.log("sp-api sandbox: down · run start-sandbox");
+}
