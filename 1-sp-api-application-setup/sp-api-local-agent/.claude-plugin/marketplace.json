@@ -1,0 +1,17 @@
+{
+  "name": "sp-api-local-agent",
+  "owner": { "name": "Amazon Selling Partner API Samples" },
+  "metadata": {
+    "description": "Local, credential-free SP-API development with Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "sp-api-app-builder",
+      "source": ".",
+      "description": "Scaffold and run a local SP-API application with an offline LWA + SP-API sandbox, no credentials required.",
+      "version": "0.1.0",
+      "license": "MIT-0",
+      "category": "development"
+    }
+  ]
+}

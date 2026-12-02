@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+/**
+ * Start the local sandbox: an LWA token stub and the per-endpoint SP-API mock server.
+ *
+ * Idempotent — if a healthy server is already on a port it is left alone and reported.
+ * Servers are detached so they outlive the shell that started them, which is required
+ * when this runs from a Claude Code tool call.
+ *
+ * Usage: start-sandbox [--lwa-port 9110] [--api-port 9120] [--json]
+ */
+
+import { spawn } from "node:child_process";
+import { mkdir, writeFile, readFile, open } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+// CLAUDE_PLUGIN_ROOT is set when running as a plugin; fall back to the repo layout so
+// the script also works when invoked directly from a checkout.
+const ROOT = process.env.CLAUDE_PLUGIN_ROOT || join(HERE, "..");
+const SANDBOX_DIR = join(ROOT, "sandbox");
+const STATE_DIR = join(SANDBOX_DIR, ".state");
+
+const args = process.argv.slice(2);
+const flag = (name, fallback) => {
+  const i = args.indexOf(`--${name}`);
+  return i > -1 ? args[i + 1] : fallback;
+};
+const JSON_OUTPUT = args.includes("--json");
+
+const SERVICES = [
+  { name: "lwa-stub", script: "lwa-stub.js", port: Number(flag("lwa-port", process.env.LWA_STUB_PORT || 9110)) },
+  { name: "api", script: "server.js", port: Number(flag("api-port", process.env.SANDBOX_API_PORT || process.env.REPLAY_MOCK_PORT || 9120)) },
+];
+
+const say = (...parts) => {
+  if (!JSON_OUTPUT) console.log(...parts);
+};
+
+async function health(port) {
+  try {
+    const response = await fetch(`http://localhost:${port}/health`, { signal: AbortSignal.timeout(1500) });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+/** Poll until the server answers /health, so callers never race a half-started process. */
+async function waitForHealth(port, timeoutMs = 45000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const result = await health(port);
+    if (result) return result;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return null;
+}
+
+async function start(service) {
+  const existing = await health(service.port);
+  if (existing) {
+    if (existing.service !== service.name) {
+      return {
+        ...service,
+        status: "conflict",
+        error: `Port ${service.port} is serving "${existing.service}", not ${service.name}. Pass a different port.`,
+      };
+    }
+    return { ...service, status: "already-running", info: existing };
+  }
+
+  const logPath = join(STATE_DIR, `${service.name}.log`);
+  const logFile = await open(logPath, "a");
+  const child = spawn(process.execPath, [join(SANDBOX_DIR, service.script), "--port", String(service.port)], {
+    detached: true,
+    stdio: ["ignore", logFile.fd, logFile.fd],
+    env: process.env,
+  });
+  child.unref();
+  await writeFile(join(STATE_DIR, `${service.name}.pid`), String(child.pid), "utf8");
+
+  // The replay mock parses 60+ OpenAPI documents before it listens, so allow real time.
+  const info = await waitForHealth(service.port);
+  await logFile.close();
+  if (!info) {
+    let tail = "";
+    try {
+      tail = (await readFile(logPath, "utf8")).split("\n").slice(-12).join("\n");
+    } catch {
+      /* no log yet */
+    }
+    return { ...service, status: "failed", pid: child.pid, logPath, error: `Did not become healthy.\n${tail}` };
+  }
+  return { ...service, status: "started", pid: child.pid, logPath, info };
+}
+
+if (!existsSync(SANDBOX_DIR)) {
+  console.error(`Cannot find the sandbox directory at ${SANDBOX_DIR}`);
+  process.exit(1);
+}
+await mkdir(STATE_DIR, { recursive: true });
+
+const results = [];
+for (const service of SERVICES) {
+  say(`Starting ${service.name} on port ${service.port}…`);
+  results.push(await start(service));
+}
+
+const failed = results.filter((r) => r.status === "failed" || r.status === "conflict");
+
+if (JSON_OUTPUT) {
+  console.log(JSON.stringify({ ok: failed.length === 0, services: results }, null, 2));
+} else {
+  console.log("");
+  for (const r of results) {
+    if (r.status === "started") console.log(`  ✓ ${r.name} started on ${r.port} (pid ${r.pid})`);
+    else if (r.status === "already-running") console.log(`  ✓ ${r.name} already running on ${r.port}`);
+    else console.log(`  ✗ ${r.name}: ${r.error}`);
+  }
+
+  const mock = results.find((r) => r.name === "api");
+  if (mock?.info?.operations) {
+    console.log(`\n  ${mock.info.operations} endpoints implemented.`);
+  }
+  if (!failed.length) {
+    const lwa = results.find((r) => r.name === "lwa-stub");
+    console.log("\nPoint your app at the sandbox with these values in .env:");
+    console.log(`  TOKEN_ENDPOINT=http://localhost:${lwa.port}/auth/o2/token`);
+    console.log(`  SPAPI_ENDPOINT_NA=http://localhost:${mock.port}`);
+    console.log(`\nInspect or reset seed data: curl 'http://localhost:${mock.port}/__admin/state'`);
+    console.log("Stop everything with: stop-sandbox");
+  }
+  if (failed.length) console.log("");
+}
+
+process.exit(failed.length ? 1 : 0);
