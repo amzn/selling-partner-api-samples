@@ -30,7 +30,7 @@ describe("MCP server", () => {
     await client.close();
   });
 
-  it("exposes the generation tools and prompt", async () => {
+  it("exposes the generation tools and registers no prompts", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
@@ -46,11 +46,12 @@ describe("MCP server", () => {
         "seed_scenario",
       ].sort(),
     );
-    const { prompts } = await client.listPrompts();
-    expect(prompts.map((p) => p.name)).toEqual(["generate_test_data"]);
-
-    const prompt = await client.getPrompt({ name: "generate_test_data", arguments: { request: "two unshipped orders" } });
-    expect(JSON.stringify(prompt.messages)).toContain("two unshipped orders");
+    // The sandbox-test-data skill carries the generation procedure, so the
+    // server deliberately registers no prompt duplicating it. With none
+    // registered the SDK never declares the prompts capability at all, so
+    // prompts/list is an unsupported method rather than an empty list.
+    expect(client.getServerCapabilities()?.prompts).toBeUndefined();
+    await expect(client.listPrompts()).rejects.toThrow(/Method not found/);
   });
 
   it("list_scenarios indexes without inlining step detail", async () => {

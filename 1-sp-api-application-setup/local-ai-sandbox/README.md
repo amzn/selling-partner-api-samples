@@ -80,8 +80,8 @@ The skills load on their own when a request matches; you don't invoke them by na
 |-------|--------|
 | `sandbox-test-data` | Generating test data: picking the namespace, reading the guidance, keying rules, inserting, verifying |
 | `sandbox-scenarios` | Walking a guided scenario end to end: seed, run the track's steps, verify each change |
-| `sandbox-notifications` | Destinations, subscriptions, sending notifications, and the order-status trigger |
-| `sandbox-onboard-api` | Adding a new SP-API to the sandbox (the pipeline in `docs/onboarding-new-api.md`) |
+
+The plugin installs these for Claude Code. On any other agent the ten MCP tools below work the same, but the skills have to be installed by hand: copy `plugin/skills/sandbox-test-data/` and `plugin/skills/sandbox-scenarios/` into wherever your agent keeps its skills or standing instructions. Copy each directory whole — `SKILL.md` refers to the files in its `references/` folder.
 
 ### MCP tools
 

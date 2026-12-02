@@ -48,23 +48,7 @@ function errorText(value: string) {
   return { ...text(value), isError: true };
 }
 
-/** Instructions mirroring the POST /chat system prompt, adapted for an agent that can verify its work. */
-export function generationInstructions(request: string): string {
-  return `You are generating test data for the local Sample AI Sandbox for SP-API, using the sp-api-sandbox MCP tools.
-
-REQUEST
-${request}
-
-PROCESS
-1. Call list_apis and identify the target Api namespace(s) for the request. If the request is not a test-data request, or names an API the sandbox does not support, say so briefly and stop.
-2. For each target Api, call get_api_model AND get_generation_guidance. The API model describes the API response shape, not the stored document shape: where the two differ, the guidance is authoritative. If there is no guidance, the API model shape is enough.
-3. Build the records so they validate against the model and follow the guidance. The 'id' you pass must match the entity's own id field (listings derive their key from sellerId + sku; FBA inventory from sellerSku).
-4. Write them with insert_entities (batch up to ${String(MAX_BATCH_SIZE)} per call). Fix and retry any item it reports as failed.
-5. Verify: call the matching SP-API GET endpoint on http://localhost:9001 (or use get_data) and confirm the handlers return what you generated. Fix and re-insert anything that does not read back correctly.
-6. Reply with a short summary of what was created (Api, ids) and how you verified it.`;
-}
-
-/** Builds a fresh MCP server with the sandbox tools and prompt registered. */
+/** Builds a fresh MCP server with the sandbox tools registered. */
 export function createMcpServer(): McpServer {
   const server = new McpServer({ name: "sp-api-sandbox", version: "1.0.0" });
 
@@ -224,17 +208,6 @@ export function createMcpServer(): McpServer {
       const result = seedScenarioById(scenarioId);
       return result ? json(result) : errorText(`Scenario '${scenarioId}' not found (or not available in this region).`);
     },
-  );
-
-  server.registerPrompt(
-    "generate_test_data",
-    {
-      description: "Generate sandbox test data from a natural-language request, then verify it reads back through the SP-API endpoints.",
-      argsSchema: { request: z.string().describe("What to generate, e.g. 'three unshipped orders for one seller'") },
-    },
-    ({ request }) => ({
-      messages: [{ role: "user", content: { type: "text", text: generationInstructions(request) } }],
-    }),
   );
 
   return server;

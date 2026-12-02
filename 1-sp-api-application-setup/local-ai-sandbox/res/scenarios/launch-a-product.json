@@ -35,18 +35,24 @@
         "sku": "LAUNCH-SKU-001",
         "asin": "B0LAUNCH01",
         "productType": "PRODUCT",
-        "item_name": [{ "value": "Wireless Bluetooth Speaker 20W", "marketplace_id": "{{MARKETPLACE_ID}}" }],
-        "purchasable_offer": [
-          {
-            "marketplace_id": "{{MARKETPLACE_ID}}",
-            "currency": "{{CURRENCY}}",
-            "our_price": [{ "schedule": [{ "value_with_tax": 49.99 }] }]
-          }
-        ],
-        "fulfillment_availability": [
-          { "fulfillment_channel_code": "DEFAULT", "quantity": 25 },
-          { "fulfillment_channel_code": "AMAZON_NA", "quantity": 50 }
-        ]
+        "marketplaceId": "{{MARKETPLACE_ID}}",
+        "attributes": {
+          "item_name": [{ "value": "Wireless Bluetooth Speaker 20W", "marketplace_id": "{{MARKETPLACE_ID}}" }],
+          "purchasable_offer": [
+            {
+              "marketplace_id": "{{MARKETPLACE_ID}}",
+              "currency": "{{CURRENCY}}",
+              "our_price": [{ "schedule": [{ "value_with_tax": 49.99 }] }]
+            }
+          ],
+          "fulfillment_availability": [
+            { "fulfillment_channel_code": "DEFAULT", "quantity": 25 },
+            { "fulfillment_channel_code": "AMAZON_NA" }
+          ]
+        },
+        "mfnAvailability": [{ "fulfillmentChannelCode": "DEFAULT", "quantity": 25 }],
+        "createdDate": "2026-08-10T09:00:00Z",
+        "lastUpdatedDate": "2026-08-10T09:00:00Z"
       }
     },
     {
