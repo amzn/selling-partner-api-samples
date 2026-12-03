@@ -37,6 +37,8 @@ DB_MODE=memory
 | `DB_FILE_PATH` | File path used when `DB_MODE=persistent` (required in that mode) | — |
 | `MATCHING_INTERVAL_MS` | Interval of the scheduled catalog reconciliation sweep, in milliseconds. `0` disables it. | `60000` |
 | `IMPORT_TIMEOUT_MS` | Per-ASIN timeout for a production catalog import (`POST /manage/catalog/import`) | `10000` |
+| `HOST` | Interface the server binds to. The sandbox has no authentication, so it stays on loopback unless you deliberately widen it. | `127.0.0.1` |
+| `MCP_ENABLED` | Serves the MCP endpoint at `/mcp` for Claude Code and other MCP clients. Set to `false` to remove it (the CloudFormation template does). | `true` |
 
 AWS credentials are resolved through the standard AWS SDK credential chain (environment variables, `~/.aws/credentials`, IAM role, etc.). No additional env vars are needed for Bedrock access beyond valid credentials with the appropriate permissions. Bedrock is only used by the Data Generator (`POST /chat`); SP-API endpoints are served locally and do not call Bedrock.
 
@@ -55,7 +57,50 @@ npm run build
 npm run start
 ```
 
-The server starts on `http://localhost:9001` by default.
+The server starts on `http://localhost:9001` by default, bound to `127.0.0.1`.
+
+## Use with Claude Code (plugin)
+
+The sandbox ships as a Claude Code **plugin**: an [MCP](https://modelcontextprotocol.io) server at `http://localhost:9001/mcp` for the data, plus skills that teach Claude how to drive it. Claude generates test data **itself** — it reads the same API models and stored-shape guidance the `/chat` Data Generator uses, inserts the records, then checks them by calling the sandbox's SP-API endpoints. `/chat` stays available and unchanged.
+
+1. Start the sandbox: `npm run dev`
+2. Add this folder as a plugin marketplace, then install the plugin:
+   ```
+   /plugin marketplace add ./1-sp-api-application-setup/local-ai-sandbox
+   /plugin install sp-api-sandbox@sp-api-sandbox
+   ```
+   Approve the MCP server when prompted, then check with `claude mcp list`.
+3. Just ask — for example *"Create three unshipped orders for one seller and confirm they come back from getOrders"*, or *"walk me through the launch-a-product repricing track"*. Or run `/scenario launch-a-product orders-mfn`.
+
+### Skills
+
+The skills load on their own when a request matches; you don't invoke them by name.
+
+| Skill | Covers |
+|-------|--------|
+| `sandbox-test-data` | Generating test data: picking the namespace, reading the guidance, keying rules, inserting, verifying |
+| `sandbox-scenarios` | Walking a guided scenario end to end: seed, run the track's steps, verify each change |
+
+The plugin installs these for Claude Code. On any other agent the ten MCP tools below work the same, but the skills have to be installed by hand: copy `plugin/skills/sandbox-test-data/` and `plugin/skills/sandbox-scenarios/` into wherever your agent keeps its skills or standing instructions. Copy each directory whole — `SKILL.md` refers to the files in its `references/` folder.
+
+### MCP tools
+
+| Tool | Description |
+|------|-------------|
+| `get_sandbox_context` | Base URL, mode, region, resolved marketplace/currency, and the scenario seller id |
+| `list_apis` | API namespaces, which ones have guidance, and the current `MODE`/`REGION` |
+| `get_api_model` | Raw OpenAPI model for an API |
+| `get_generation_guidance` | How stored documents differ from the API model (authoritative where they differ) |
+| `insert_entities` | Insert up to 100 records per call, with a result for each record; writes fire the data triggers |
+| `get_data` | Stored documents, optionally for one API (same as `GET /data`) |
+| `clear_data` | Clear the database (same as `DELETE /data`) |
+| `list_scenarios` | Index of the guided scenarios and their tracks |
+| `get_scenario` | One scenario in full, with every track's steps region-resolved |
+| `seed_scenario` | Seed a scenario's fixture data |
+
+The MCP server runs inside the sandbox process, so it shares the database the SP-API endpoints read from. It has no authentication. It is meant for local use only: requests whose `Host` header is not localhost are rejected, the server binds to loopback by default, and deployed instances set `MCP_ENABLED=false`.
+
+**Running Claude Code inside a [Strands Box](https://strandsagents.com/docs/user-guide/box/guides/run-claude-code/):** the box's egress allowlist and `policy.dw` must also permit `http://localhost:9001`. Without that, the policy blocks the MCP connection and the `curl` checks.
 
 ## Supported SP-API Endpoints
 
