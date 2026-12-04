@@ -39,7 +39,7 @@ class EasyShipOrderProcessingRecipe(Recipe):
         shipment_retrieval_api: Optional[shipment_retrieval_api.ShipmentRetrievalApi] = None,
         shipment_processing_api: Optional[shipment_processing_api.ShipmentProcessingApi] = None,
         marketplace_id: str = "A1PA6795UKMFR9",  # DE marketplace
-        shipment_status: str = PackageStatus.CREATED,
+        shipment_status: str = "CREATED",
     ) -> None:
         super().__init__(config=config)
         self._shipment_retrieval_api = shipment_retrieval_api
@@ -74,9 +74,9 @@ class EasyShipOrderProcessingRecipe(Recipe):
         return self._shipment_processing_api
 
     def is_easy_ship_shipment(self, shipment) -> bool:
-        """Check if shipment is Easy Ship (shippingType=MARKETPLACE, channelName=MFN)."""
+        """Check if shipment is Easy Ship (shippingType=Marketplace, channelName=MFN)."""
         try:
-            return (shipment.shipping_info.shipping_type == "MARKETPLACE" and 
+            return (shipment.shipping_info.shipping_type == "Marketplace" and
                     shipment.marketplace_attributes.channel_name == "MFN")
         except AttributeError:
             return False
