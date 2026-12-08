@@ -1,0 +1,11 @@
+{
+  "name": "sp-api-app-builder",
+  "displayName": "SP-API App Builder",
+  "version": "0.1.0",
+  "description": "Scaffold and run a local SP-API application with an offline LWA + SP-API sandbox, no credentials required.",
+  "license": "MIT-0",
+  "author": { "name": "Amazon Selling Partner API Samples" },
+  "keywords": ["sp-api", "selling-partner-api", "amazon", "lwa", "oauth", "sandbox"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

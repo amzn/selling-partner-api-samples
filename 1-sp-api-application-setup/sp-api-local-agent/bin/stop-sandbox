@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+/**
+ * Stop the local sandbox servers started by start-sandbox.
+ *
+ * Identifies processes by the PID files written at start time and verifies each one is
+ * actually ours before signalling it — a recycled PID belonging to something else must
+ * not be killed. A process counts as ours only if one of these holds:
+ *   - its /health on the recorded port reports the expected service and the same PID, or
+ *   - `ps` shows it running the exact sandbox script that was started (covers a hung
+ *     server that no longer answers /health).
+ * Both checks work the same on macOS and Linux. If neither holds, nothing is signalled and
+ * the stale PID file is removed.
+ *
+ * Usage: stop-sandbox [--json]
+ */
+
+import { readFile, unlink, readdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = process.env.CLAUDE_PLUGIN_ROOT || join(HERE, "..");
+const SANDBOX_DIR = join(ROOT, "sandbox");
+const STATE_DIR = join(SANDBOX_DIR, ".state");
+// Script per service, for PID files written before they recorded it.
+const SCRIPTS = { "lwa-stub": "lwa-stub.js", api: "server.js" };
+const JSON_OUTPUT = process.argv.includes("--json");
+
+/**
+ * Parse a PID file. Current format is JSON { pid, script, port }; older files hold a bare
+ * PID, for which the script is inferred from the service name and there is no port.
+ */
+function parsePidFile(name, text) {
+  const trimmed = text.trim();
+  try {
+    const record = JSON.parse(trimmed);
+    if (record && typeof record === "object") {
+      return { pid: Number(record.pid), script: record.script, port: Number(record.port) || null };
+    }
+  } catch {
+    /* legacy bare PID */
+  }
+  const script = SCRIPTS[name] ? join(SANDBOX_DIR, SCRIPTS[name]) : null;
+  return { pid: Number(trimmed), script, port: null };
+}
+
+/** Does the server on `port` say it is `name` running as `pid`? */
+async function healthConfirms({ pid, port }, name) {
+  if (!port) return false;
+  try {
+    const res = await fetch(`http://localhost:${port}/health`, { signal: AbortSignal.timeout(1500) });
+    if (!res.ok) return false;
+    const info = await res.json();
+    return info.service === name && Number(info.pid) === pid;
+  } catch {
+    return false;
+  }
+}
+
+/** Is `pid` running the exact sandbox script that was started? */
+function commandConfirms({ pid, script }) {
+  if (!script) return false;
+  try {
+    const command = execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return command.includes(script);
+  } catch {
+    // ps exits non-zero when the PID does not exist (or ps is unavailable).
+    return false;
+  }
+}
+
+/** Confirm the PID is one of our sandbox servers before killing it. */
+async function isOurs(record, name) {
+  if (!Number.isInteger(record.pid) || record.pid <= 0) return false;
+  return (await healthConfirms(record, name)) || commandConfirms(record);
+}
+
+const results = [];
+
+if (!existsSync(STATE_DIR)) {
+  if (JSON_OUTPUT) console.log(JSON.stringify({ ok: true, stopped: [], note: "No sandbox state directory." }));
+  else console.log("Nothing to stop — the sandbox has not been started.");
+  process.exit(0);
+}
+
+for (const file of (await readdir(STATE_DIR)).filter((f) => f.endsWith(".pid"))) {
+  const name = file.replace(/\.pid$/, "");
+  const pidPath = join(STATE_DIR, file);
+  const record = parsePidFile(name, await readFile(pidPath, "utf8"));
+  const { pid } = record;
+
+  if (!(await isOurs(record, name))) {
+    await unlink(pidPath).catch(() => {});
+    results.push({ name, pid, status: "not-running" });
+    continue;
+  }
+  try {
+    process.kill(pid, "SIGTERM");
+    results.push({ name, pid, status: "stopped" });
+  } catch (err) {
+    results.push({ name, pid, status: "error", error: err.message });
+  }
+  await unlink(pidPath).catch(() => {});
+}
+
+if (JSON_OUTPUT) {
+  console.log(JSON.stringify({ ok: !results.some((r) => r.status === "error"), stopped: results }, null, 2));
+} else if (!results.length) {
+  console.log("Nothing to stop.");
+} else {
+  for (const r of results) {
+    if (r.status === "stopped") console.log(`  ✓ stopped ${r.name} (pid ${r.pid})`);
+    else if (r.status === "not-running") console.log(`  · ${r.name} was not running`);
+    else console.log(`  ✗ ${r.name}: ${r.error}`);
+  }
+}

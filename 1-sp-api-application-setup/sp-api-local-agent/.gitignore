@@ -1,0 +1,12 @@
+# Ignore the `build/` directory in the package root.
+/build
+
+# Local sandbox state, downloaded OpenAPI models, and installed dependencies.
+sandbox/.cache/
+sandbox/.state/
+node_modules/
+
+# Template local state and build output (scaffold never copies these).
+template/.env
+template/.data/
+template/dist/
