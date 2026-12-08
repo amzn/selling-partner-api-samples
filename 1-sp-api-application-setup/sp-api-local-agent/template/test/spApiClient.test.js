@@ -75,8 +75,9 @@ before(async () => {
       res.end(JSON.stringify({ payload: { ok: true, query: url.search } }));
     });
   });
-  await new Promise((resolve) => server.listen(0, resolve));
-  baseUrl = `http://localhost:${server.address().port}`;
+  // Loopback only: a test server has no business accepting connections from the network.
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
 });
 
 after(() => server.close());

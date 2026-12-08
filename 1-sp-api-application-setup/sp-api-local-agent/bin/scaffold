@@ -14,7 +14,7 @@
 
 import { mkdir, readdir, readFile, writeFile, copyFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -26,14 +26,17 @@ const flag = (name, fallback) => {
   const i = args.indexOf(`--${name}`);
   return i > -1 ? args[i + 1] : fallback;
 };
-const TARGET = join(process.cwd(), flag("dir", "."));
+// resolve, not join: an absolute --dir is used as given; a relative one is under the cwd.
+const TARGET = resolve(process.cwd(), flag("dir", "."));
 const DRY_RUN = args.includes("--dry-run");
 const JSON_OUTPUT = args.includes("--json");
 const WRITE_SETTINGS = !args.includes("--no-settings");
 const SHARED_SETTINGS = args.includes("--shared");
 
 /** Files that must never be copied: build output, local state, and real credentials. */
-const SKIP = new Set(["node_modules", "dist", ".data", ".env", "package-lock.json", ".DS_Store"]);
+// package-lock.json is copied on purpose: it pins the versions the template's tests ran
+// against, so a scaffolded app installs the same dependency tree.
+const SKIP = new Set(["node_modules", "dist", ".data", ".env", ".DS_Store"]);
 
 const actions = [];
 

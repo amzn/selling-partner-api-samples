@@ -14,3 +14,8 @@ updates:
     directory: "/3-code-recipes/python"
     schedule:
       interval: "weekly"
+
+  - package-ecosystem: "npm"
+    directory: "/1-sp-api-application-setup/sp-api-local-agent/template"
+    schedule:
+      interval: "weekly"

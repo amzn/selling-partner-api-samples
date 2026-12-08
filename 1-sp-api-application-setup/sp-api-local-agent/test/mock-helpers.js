@@ -9,8 +9,9 @@ import { buildServer, createStore } from "../sandbox/server.js";
 export async function startMock() {
   const store = createStore({ persist: false });
   const { server } = buildServer({ store });
-  await new Promise((resolve) => server.listen(0, resolve));
-  const base = `http://localhost:${server.address().port}`;
+  // Loopback only: a test server has no business accepting connections from the network.
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
 
   const call = async (method, path, { body, headers } = {}) => {
     const res = await fetch(base + path, {

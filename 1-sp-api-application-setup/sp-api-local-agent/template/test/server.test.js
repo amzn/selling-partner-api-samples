@@ -43,9 +43,10 @@ function makeFetch() {
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), "spapi-server-"));
   const { app } = await createApp({ storePath: join(dir, "store.json") });
-  server = app.listen(0);
+  // Loopback only: a test server has no business accepting connections from the network.
+  server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
-  baseUrl = `http://localhost:${server.address().port}`;
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
 });
 
 after(async () => {
