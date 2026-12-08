@@ -1,0 +1,346 @@
+#!/usr/bin/env node
+/**
+ * Copy the SP-API application baseline into the developer's working directory.
+ *
+ * Never overwrites an existing file. Re-running reports what is already present and
+ * writes only what is missing, so it is safe to run against a directory you have
+ * already started editing.
+ *
+ * Usage: scaffold [--dir .] [--dry-run] [--json] [--no-settings] [--shared]
+ *
+ * MCP tool permissions go to .claude/settings.local.json (per-user, git-ignored) by default.
+ * Pass --shared to write them to .claude/settings.json instead, so the whole team shares them.
+ */
+
+import { mkdir, readdir, readFile, writeFile, copyFile, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = process.env.CLAUDE_PLUGIN_ROOT || join(HERE, "..");
+const TEMPLATE = join(ROOT, "template");
+
+const args = process.argv.slice(2);
+const flag = (name, fallback) => {
+  const i = args.indexOf(`--${name}`);
+  return i > -1 ? args[i + 1] : fallback;
+};
+// resolve, not join: an absolute --dir is used as given; a relative one is under the cwd.
+const TARGET = resolve(process.cwd(), flag("dir", "."));
+const DRY_RUN = args.includes("--dry-run");
+const JSON_OUTPUT = args.includes("--json");
+const WRITE_SETTINGS = !args.includes("--no-settings");
+const SHARED_SETTINGS = args.includes("--shared");
+
+/** Files that must never be copied: build output, local state, and real credentials. */
+// package-lock.json is copied on purpose: it pins the versions the template's tests ran
+// against, so a scaffolded app installs the same dependency tree.
+const SKIP = new Set(["node_modules", "dist", ".data", ".env", ".DS_Store"]);
+
+const actions = [];
+
+async function copyTree(from, to, prefix = "") {
+  for (const entry of await readdir(from, { withFileTypes: true })) {
+    if (SKIP.has(entry.name)) continue;
+    const source = join(from, entry.name);
+    const destination = join(to, entry.name);
+    const label = join(prefix, entry.name);
+
+    if (entry.isDirectory()) {
+      if (!DRY_RUN) await mkdir(destination, { recursive: true });
+      await copyTree(source, destination, label);
+      continue;
+    }
+    if (existsSync(destination)) {
+      actions.push({ path: label, action: "skipped", reason: "already exists" });
+      continue;
+    }
+    if (!DRY_RUN) {
+      await mkdir(dirname(destination), { recursive: true });
+      await copyFile(source, destination);
+    }
+    actions.push({ path: label, action: "created" });
+  }
+}
+
+/**
+ * MCP tool permissions split by risk, across three servers:
+ *   - sp-api-dev-assistant (6) and sp-api-workflow (30) — names verified against
+ *     @amazon-sp-api-release/sp-api-dev-mcp v1.0.4.
+ *   - chrome-devtools (29 pre-approved) — for end-to-end testing the scaffolded SPA in a
+ *     real browser. Names verified against chrome-devtools-mcp v1.7.0.
+ *
+ * The dividing line is whether a tool can reach Amazon, destroy work, or run arbitrary
+ * code. Documentation lookups, catalog exploration, code analysis, and workflow *authoring*
+ * are pre-approved, because an agent that must ask permission to read a spec or draft a
+ * state machine is not useful.
+ * Anything that issues a real SP-API request is left to prompt every time, even in sandbox
+ * mode — the tool name does not tell you which endpoint it was pointed at, and these
+ * servers read their own credentials from the environment rather than from the scaffolded
+ * app's .env.
+ *
+ * For chrome-devtools the same principle applies: driving and inspecting the page a test
+ * is pointed at (navigating, clicking, filling forms, screenshots, reading console and
+ * network) is pre-approved so E2E runs without a prompt per step. `evaluate_script`
+ * (arbitrary JS in the page) and `upload_file` (reads a local file) are left to prompt, and
+ * the extension, PWA, memory-profiling, and third-party-tool families are not listed at
+ * all, so they fall through to Claude Code's default — prompt — since none is needed to
+ * test the SPA.
+ */
+const TOOL_PERMISSIONS = {
+  allow: [
+    // Documentation, catalog, and code analysis. No account access.
+    "mcp__sp-api-dev-assistant__sp_api_reference",
+    "mcp__sp-api-dev-assistant__sp_api_explore_catalog",
+    "mcp__sp-api-dev-assistant__sp_api_generate_code_sample",
+    "mcp__sp-api-dev-assistant__sp_api_optimize",
+    "mcp__sp-api-dev-assistant__sp_api_migration_assistant",
+    // Authoring a workflow definition. Local edits to a state machine, no calls issued.
+    "mcp__sp-api-workflow__create_workflow",
+    "mcp__sp-api-workflow__import_workflow",
+    "mcp__sp-api-workflow__add_task_state",
+    "mcp__sp-api-workflow__add_fetch_state",
+    "mcp__sp-api-workflow__add_input_state",
+    "mcp__sp-api-workflow__add_choice_state",
+    "mcp__sp-api-workflow__add_pass_state",
+    "mcp__sp-api-workflow__add_wait_state",
+    "mcp__sp-api-workflow__add_succeed_state",
+    "mcp__sp-api-workflow__add_fail_state",
+    "mcp__sp-api-workflow__connect_states",
+    "mcp__sp-api-workflow__set_start_state",
+    "mcp__sp-api-workflow__remove_state",
+    "mcp__sp-api-workflow__validate_workflow",
+    "mcp__sp-api-workflow__get_workflow_schema",
+    "mcp__sp-api-workflow__list_workflows",
+    "mcp__sp-api-workflow__workflow_to_mermaid",
+    // Observing an execution that is already running. Read-only.
+    "mcp__sp-api-workflow__get_execution_status",
+    "mcp__sp-api-workflow__list_executions",
+    "mcp__sp-api-workflow__get_execution_events",
+    "mcp__sp-api-workflow__tail_execution_events",
+    "mcp__sp-api-workflow__list_pending_callbacks",
+    "mcp__sp-api-workflow__get_callback_details",
+    // chrome-devtools: driving and inspecting the SPA under test. None reaches Amazon or
+    // runs arbitrary code.
+    "mcp__chrome-devtools__navigate_page",
+    "mcp__chrome-devtools__new_page",
+    "mcp__chrome-devtools__select_page",
+    "mcp__chrome-devtools__list_pages",
+    "mcp__chrome-devtools__close_page",
+    "mcp__chrome-devtools__wait_for",
+    "mcp__chrome-devtools__click",
+    "mcp__chrome-devtools__click_at",
+    "mcp__chrome-devtools__hover",
+    "mcp__chrome-devtools__drag",
+    "mcp__chrome-devtools__fill",
+    "mcp__chrome-devtools__fill_form",
+    "mcp__chrome-devtools__type_text",
+    "mcp__chrome-devtools__press_key",
+    "mcp__chrome-devtools__handle_dialog",
+    "mcp__chrome-devtools__take_snapshot",
+    "mcp__chrome-devtools__take_screenshot",
+    "mcp__chrome-devtools__list_console_messages",
+    "mcp__chrome-devtools__get_console_message",
+    "mcp__chrome-devtools__list_network_requests",
+    "mcp__chrome-devtools__get_network_request",
+    "mcp__chrome-devtools__emulate",
+    "mcp__chrome-devtools__resize_page",
+    "mcp__chrome-devtools__performance_start_trace",
+    "mcp__chrome-devtools__performance_stop_trace",
+    "mcp__chrome-devtools__performance_analyze_insight",
+    "mcp__chrome-devtools__screencast_start",
+    "mcp__chrome-devtools__screencast_stop",
+    "mcp__chrome-devtools__lighthouse_audit",
+  ],
+  ask: [
+    // Runs arbitrary JavaScript in the page, or reads a file off the local disk — the
+    // two chrome-devtools tools that reach beyond driving the UI under test.
+    "mcp__chrome-devtools__evaluate_script",
+    "mcp__chrome-devtools__upload_file",
+    // Issues real SP-API requests against whatever credentials are configured.
+    "mcp__sp-api-dev-assistant__sp_api_execute",
+    // Runs a workflow, which means running its Task states against SP-API.
+    "mcp__sp-api-workflow__execute_workflow",
+    // Both resume a paused execution, so both continue making calls.
+    "mcp__sp-api-workflow__resume_execution",
+    // submit_callback *is* the human approval step, and it auto-resumes by default.
+    // Auto-approving it would mean the agent approving its own pending decision.
+    "mcp__sp-api-workflow__submit_callback",
+    "mcp__sp-api-workflow__extend_callback_timeout",
+    // Destructive: aborts a run mid-flight, or deletes a definition outright.
+    "mcp__sp-api-workflow__abort_execution",
+    "mcp__sp-api-workflow__delete_workflow",
+    // Takes an output_path and writes generated code to disk.
+    "mcp__sp-api-workflow__workflow_to_nodejs",
+  ],
+};
+
+/**
+ * These three MCP servers ship *inside this plugin* (`.claude-plugin/../.mcp.json`), so Claude
+ * Code exposes their tools under plugin-scoped names — `mcp__plugin_<plugin>_<server>__<tool>` —
+ * not the bare `mcp__<server>__<tool>`. A permission rule written against the bare name never
+ * matches a plugin-bundled tool, so every rule above is scoped to this plugin before it is
+ * written to the developer's settings. The bare names are kept above only because they read
+ * cleanly and map 1:1 to the upstream tool catalog.
+ */
+const PLUGIN_NAME = "sp-api-app-builder";
+const scoped = (tool) => tool.replace(/^mcp__/, `mcp__plugin_${PLUGIN_NAME}_`);
+
+/** Read a settings file. Returns { exists, data } or { error } when it is not valid JSON. */
+async function readSettings(path) {
+  if (!existsSync(path)) return { exists: false, data: {} };
+  try {
+    return { exists: true, data: JSON.parse(await readFile(path, "utf8")) };
+  } catch (err) {
+    return { error: `Existing file is not valid JSON (${err.message}). Left untouched.` };
+  }
+}
+
+/**
+ * Merge our permissions into the developer's Claude Code project settings.
+ *
+ * The target is .claude/settings.local.json by default: pre-approving tools is a per-user
+ * decision, and settings.json is committed, so writing there would make these rules policy
+ * for everyone who clones the repo. --shared writes to settings.json instead.
+ *
+ * Additive only. Existing entries are never removed and existing values never changed,
+ * because this file is the developer's security policy and a scaffold has no business
+ * loosening a rule they set deliberately. Claude Code combines the rules from both files, so
+ * a tool either file already covers (exactly, by wildcard, or by deny) is not added again.
+ */
+async function mergeSettings() {
+  const settingsDir = join(TARGET, ".claude");
+  const sharedPath = join(settingsDir, "settings.json");
+  const localPath = join(settingsDir, "settings.local.json");
+  const settingsPath = SHARED_SETTINGS ? sharedPath : localPath;
+  const otherPath = SHARED_SETTINGS ? localPath : sharedPath;
+  const target = await readSettings(settingsPath);
+  if (target.error) return { status: "error", path: relative(process.cwd(), settingsPath), error: target.error };
+  // The other file only informs what is already covered; it is never written. If it is
+  // unreadable, Claude Code will not apply it either, so treat it as empty.
+  const other = await readSettings(otherPath);
+  const otherPermissions = (other.data && other.data.permissions) || {};
+
+  const current = target.data;
+  const existed = target.exists;
+  const permissions = { ...(current.permissions || {}) };
+  const added = { allow: [], ask: [] };
+
+  for (const key of ["allow", "ask"]) {
+    const existing = new Set(permissions[key] || []);
+    // A tool already covered by the other list, or by a wildcard, in either file is left alone.
+    const covered = new Set(
+      [permissions, otherPermissions].flatMap((p) => [...(p.allow || []), ...(p.ask || []), ...(p.deny || [])])
+    );
+    const additions = TOOL_PERMISSIONS[key]
+      .map(scoped)
+      .filter((tool) => !covered.has(tool) && !isWildcardCovered(tool, covered));
+    if (!additions.length) continue;
+    permissions[key] = [...existing, ...additions];
+    added[key] = additions;
+  }
+
+  if (!added.allow.length && !added.ask.length) {
+    return { status: "unchanged", path: relative(process.cwd(), settingsPath), added };
+  }
+
+  const merged = { ...current, permissions };
+  if (!DRY_RUN) {
+    await mkdir(settingsDir, { recursive: true });
+    await writeFile(settingsPath, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
+  }
+  return { status: existed ? "merged" : "created", path: relative(process.cwd(), settingsPath), added };
+}
+
+/** True when a pattern like "mcp__plugin_sp-api-app-builder_sp-api-workflow__*" already covers this tool. */
+function isWildcardCovered(tool, patterns) {
+  for (const pattern of patterns) {
+    if (!pattern.endsWith("*")) continue;
+    if (tool.startsWith(pattern.slice(0, -1))) return true;
+  }
+  return false;
+}
+
+/** Seed .env from .env.example so the app runs immediately in sandbox mode. */
+async function seedEnv() {
+  const envPath = join(TARGET, ".env");
+  if (existsSync(envPath)) return { status: "skipped", reason: "already exists" };
+  const example = await readFile(join(TEMPLATE, ".env.example"), "utf8");
+  if (!DRY_RUN) await writeFile(envPath, example, "utf8");
+  return { status: "created" };
+}
+
+async function seedGitignore() {
+  const gitignorePath = join(TARGET, ".gitignore");
+  // These must never be committed: .env holds credentials in live mode and .data holds
+  // refresh tokens in every mode. dist/ is build output.
+  // .claude/settings.local.json is where scaffold writes per-user tool permissions. Claude
+  // Code only ignores it automatically when it creates the file itself.
+  const required = ["node_modules/", "dist/", ".env", ".data/", ".claude/settings.local.json"];
+  let current = "";
+  if (existsSync(gitignorePath)) current = await readFile(gitignorePath, "utf8");
+
+  const lines = new Set(current.split("\n").map((l) => l.trim()));
+  const missing = required.filter((entry) => !lines.has(entry));
+  if (!missing.length) return { status: "unchanged" };
+
+  const next = current && !current.endsWith("\n") ? `${current}\n` : current;
+  if (!DRY_RUN) {
+    await writeFile(gitignorePath, `${next}${missing.join("\n")}\n`, "utf8");
+  }
+  return { status: current ? "appended" : "created", added: missing };
+}
+
+// --- run --------------------------------------------------------------------
+
+if (!existsSync(TEMPLATE)) {
+  console.error(`Cannot find the template at ${TEMPLATE}`);
+  process.exit(1);
+}
+if (!DRY_RUN) await mkdir(TARGET, { recursive: true });
+
+await copyTree(TEMPLATE, TARGET);
+const env = await seedEnv();
+const gitignore = await seedGitignore();
+const settings = WRITE_SETTINGS ? await mergeSettings() : { status: "skipped" };
+
+const created = actions.filter((a) => a.action === "created");
+const skipped = actions.filter((a) => a.action === "skipped");
+
+if (JSON_OUTPUT) {
+  console.log(JSON.stringify({ dryRun: DRY_RUN, target: TARGET, created, skipped, env, gitignore, settings }, null, 2));
+} else {
+  const verb = DRY_RUN ? "Would write" : "Wrote";
+  console.log(`\n${verb} ${created.length} file${created.length === 1 ? "" : "s"} to ${TARGET}\n`);
+  for (const a of created) console.log(`  + ${a.path}`);
+  if (env.status === "created") console.log("  + .env  (sandbox defaults)");
+  if (gitignore.status !== "unchanged") console.log(`  ${gitignore.status === "created" ? "+" : "~"} .gitignore`);
+
+  if (skipped.length) {
+    console.log(`\nLeft ${skipped.length} existing file${skipped.length === 1 ? "" : "s"} untouched:`);
+    for (const a of skipped) console.log(`  · ${a.path}`);
+  }
+
+  if (settings.status === "merged" || settings.status === "created") {
+    const total = settings.added.allow.length + settings.added.ask.length;
+    const scope = SHARED_SETTINGS ? "shared with everyone who clones the repo" : "per-user, git-ignored; pass --shared to commit them instead";
+    console.log(`\n${settings.status === "created" ? "Created" : "Updated"} ${settings.path} (${scope}) with ${total} MCP tool permissions:`);
+    console.log(`  ${settings.added.allow.length} pre-approved (docs, catalog lookups, workflow authoring, read-only inspection, browser E2E)`);
+    console.log(`  ${settings.added.ask.length} set to prompt (live SP-API calls, workflow execution, deletes, disk writes, in-page script/file upload)`);
+  } else if (settings.status === "unchanged") {
+    console.log(`\n${settings.path} already covers these tools — left unchanged.`);
+  } else if (settings.status === "error") {
+    console.log(`\n! ${settings.path}: ${settings.error}`);
+  }
+
+  if (!DRY_RUN) {
+    console.log("\nNext steps:");
+    console.log("  npm install");
+    console.log("  npm run build      # build the React SPA into dist/");
+    console.log("  start-sandbox      # local LWA stub + SP-API fixture replay");
+    console.log("  npm start          # http://localhost:3000  (sign in with DEV_USER from .env)");
+    console.log("  npm test");
+    console.log("\n  For live UI development: `npm run server` + `npm run dev` (Vite on :5173).\n");
+  }
+}
