@@ -6,7 +6,10 @@
  * writes only what is missing, so it is safe to run against a directory you have
  * already started editing.
  *
- * Usage: scaffold [--dir .] [--dry-run] [--json] [--no-settings]
+ * Usage: scaffold [--dir .] [--dry-run] [--json] [--no-settings] [--shared]
+ *
+ * MCP tool permissions go to .claude/settings.local.json (per-user, git-ignored) by default.
+ * Pass --shared to write them to .claude/settings.json instead, so the whole team shares them.
  */
 
 import { mkdir, readdir, readFile, writeFile, copyFile, stat } from "node:fs/promises";
@@ -27,6 +30,7 @@ const TARGET = join(process.cwd(), flag("dir", "."));
 const DRY_RUN = args.includes("--dry-run");
 const JSON_OUTPUT = args.includes("--json");
 const WRITE_SETTINGS = !args.includes("--no-settings");
+const SHARED_SETTINGS = args.includes("--shared");
 
 /** Files that must never be copied: build output, local state, and real credentials. */
 const SKIP = new Set(["node_modules", "dist", ".data", ".env", "package-lock.json", ".DS_Store"]);
@@ -61,13 +65,13 @@ async function copyTree(from, to, prefix = "") {
  * MCP tool permissions split by risk, across three servers:
  *   - sp-api-dev-assistant (6) and sp-api-workflow (30) — names verified against
  *     @amazon-sp-api-release/sp-api-dev-mcp v1.0.4.
- *   - chrome-devtools (31 pre-approved) — for end-to-end testing the scaffolded SPA in a
+ *   - chrome-devtools (29 pre-approved) — for end-to-end testing the scaffolded SPA in a
  *     real browser. Names verified against chrome-devtools-mcp v1.7.0.
  *
- * The dividing line is whether a tool can reach Amazon, destroy work, or run code /
- * touch the filesystem outside the browser session under test. Documentation lookups,
- * catalog exploration, code analysis, and workflow *authoring* are pre-approved, because
- * an agent that must ask permission to read a spec or draft a state machine is not useful.
+ * The dividing line is whether a tool can reach Amazon, destroy work, or run arbitrary
+ * code. Documentation lookups, catalog exploration, code analysis, and workflow *authoring*
+ * are pre-approved, because an agent that must ask permission to read a spec or draft a
+ * state machine is not useful.
  * Anything that issues a real SP-API request is left to prompt every time, even in sandbox
  * mode — the tool name does not tell you which endpoint it was pointed at, and these
  * servers read their own credentials from the environment rather than from the scaffolded
@@ -75,11 +79,11 @@ async function copyTree(from, to, prefix = "") {
  *
  * For chrome-devtools the same principle applies: driving and inspecting the page a test
  * is pointed at (navigating, clicking, filling forms, screenshots, reading console and
- * network) is pre-approved so E2E runs without a prompt per step, all confined to the
- * browser session. `evaluate_script` (arbitrary JS in the page) and `upload_file` (reads a
- * local file) are left to prompt, and the extension, PWA, memory-profiling, and
- * third-party-tool families are not listed at all, so they fall through to Claude Code's
- * default — prompt — since none is needed to test the SPA.
+ * network) is pre-approved so E2E runs without a prompt per step. `evaluate_script`
+ * (arbitrary JS in the page) and `upload_file` (reads a local file) are left to prompt, and
+ * the extension, PWA, memory-profiling, and third-party-tool families are not listed at
+ * all, so they fall through to Claude Code's default — prompt — since none is needed to
+ * test the SPA.
  */
 const TOOL_PERMISSIONS = {
   allow: [
@@ -114,8 +118,8 @@ const TOOL_PERMISSIONS = {
     "mcp__sp-api-workflow__tail_execution_events",
     "mcp__sp-api-workflow__list_pending_callbacks",
     "mcp__sp-api-workflow__get_callback_details",
-    // chrome-devtools: driving and inspecting the SPA under test. All confined to the
-    // browser session; none reaches Amazon, the filesystem, or arbitrary code.
+    // chrome-devtools: driving and inspecting the SPA under test. None reaches Amazon or
+    // runs arbitrary code.
     "mcp__chrome-devtools__navigate_page",
     "mcp__chrome-devtools__new_page",
     "mcp__chrome-devtools__select_page",
@@ -145,8 +149,6 @@ const TOOL_PERMISSIONS = {
     "mcp__chrome-devtools__screencast_start",
     "mcp__chrome-devtools__screencast_stop",
     "mcp__chrome-devtools__lighthouse_audit",
-    "mcp__chrome-devtools__list_extensions",
-    "mcp__chrome-devtools__get_os_app_state",
   ],
   ask: [
     // Runs arbitrary JavaScript in the page, or reads a file off the local disk — the
@@ -182,35 +184,52 @@ const TOOL_PERMISSIONS = {
 const PLUGIN_NAME = "sp-api-app-builder";
 const scoped = (tool) => tool.replace(/^mcp__/, `mcp__plugin_${PLUGIN_NAME}_`);
 
+/** Read a settings file. Returns { exists, data } or { error } when it is not valid JSON. */
+async function readSettings(path) {
+  if (!existsSync(path)) return { exists: false, data: {} };
+  try {
+    return { exists: true, data: JSON.parse(await readFile(path, "utf8")) };
+  } catch (err) {
+    return { error: `Existing file is not valid JSON (${err.message}). Left untouched.` };
+  }
+}
+
 /**
- * Merge our permissions into the developer's .claude/settings.json.
+ * Merge our permissions into the developer's Claude Code project settings.
+ *
+ * The target is .claude/settings.local.json by default: pre-approving tools is a per-user
+ * decision, and settings.json is committed, so writing there would make these rules policy
+ * for everyone who clones the repo. --shared writes to settings.json instead.
  *
  * Additive only. Existing entries are never removed and existing values never changed,
  * because this file is the developer's security policy and a scaffold has no business
- * loosening a rule they set deliberately.
+ * loosening a rule they set deliberately. Claude Code combines the rules from both files, so
+ * a tool either file already covers (exactly, by wildcard, or by deny) is not added again.
  */
 async function mergeSettings() {
   const settingsDir = join(TARGET, ".claude");
-  const settingsPath = join(settingsDir, "settings.json");
+  const sharedPath = join(settingsDir, "settings.json");
+  const localPath = join(settingsDir, "settings.local.json");
+  const settingsPath = SHARED_SETTINGS ? sharedPath : localPath;
+  const otherPath = SHARED_SETTINGS ? localPath : sharedPath;
+  const target = await readSettings(settingsPath);
+  if (target.error) return { status: "error", path: relative(process.cwd(), settingsPath), error: target.error };
+  // The other file only informs what is already covered; it is never written. If it is
+  // unreadable, Claude Code will not apply it either, so treat it as empty.
+  const other = await readSettings(otherPath);
+  const otherPermissions = (other.data && other.data.permissions) || {};
 
-  let current = {};
-  let existed = false;
-  if (existsSync(settingsPath)) {
-    existed = true;
-    try {
-      current = JSON.parse(await readFile(settingsPath, "utf8"));
-    } catch (err) {
-      return { status: "error", path: relative(process.cwd(), settingsPath), error: `Existing file is not valid JSON (${err.message}). Left untouched.` };
-    }
-  }
-
+  const current = target.data;
+  const existed = target.exists;
   const permissions = { ...(current.permissions || {}) };
   const added = { allow: [], ask: [] };
 
   for (const key of ["allow", "ask"]) {
     const existing = new Set(permissions[key] || []);
-    // A tool already covered by the other list, or by a wildcard, is left alone.
-    const covered = new Set([...(permissions.allow || []), ...(permissions.ask || []), ...(permissions.deny || [])]);
+    // A tool already covered by the other list, or by a wildcard, in either file is left alone.
+    const covered = new Set(
+      [permissions, otherPermissions].flatMap((p) => [...(p.allow || []), ...(p.ask || []), ...(p.deny || [])])
+    );
     const additions = TOOL_PERMISSIONS[key]
       .map(scoped)
       .filter((tool) => !covered.has(tool) && !isWildcardCovered(tool, covered));
@@ -253,7 +272,9 @@ async function seedGitignore() {
   const gitignorePath = join(TARGET, ".gitignore");
   // These must never be committed: .env holds credentials in live mode and .data holds
   // refresh tokens in every mode. dist/ is build output.
-  const required = ["node_modules/", "dist/", ".env", ".data/"];
+  // .claude/settings.local.json is where scaffold writes per-user tool permissions. Claude
+  // Code only ignores it automatically when it creates the file itself.
+  const required = ["node_modules/", "dist/", ".env", ".data/", ".claude/settings.local.json"];
   let current = "";
   if (existsSync(gitignorePath)) current = await readFile(gitignorePath, "utf8");
 
@@ -300,7 +321,8 @@ if (JSON_OUTPUT) {
 
   if (settings.status === "merged" || settings.status === "created") {
     const total = settings.added.allow.length + settings.added.ask.length;
-    console.log(`\n${settings.status === "created" ? "Created" : "Updated"} ${settings.path} with ${total} MCP tool permissions:`);
+    const scope = SHARED_SETTINGS ? "shared with everyone who clones the repo" : "per-user, git-ignored; pass --shared to commit them instead";
+    console.log(`\n${settings.status === "created" ? "Created" : "Updated"} ${settings.path} (${scope}) with ${total} MCP tool permissions:`);
     console.log(`  ${settings.added.allow.length} pre-approved (docs, catalog lookups, workflow authoring, read-only inspection, browser E2E)`);
     console.log(`  ${settings.added.ask.length} set to prompt (live SP-API calls, workflow execution, deletes, disk writes, in-page script/file upload)`);
   } else if (settings.status === "unchanged") {

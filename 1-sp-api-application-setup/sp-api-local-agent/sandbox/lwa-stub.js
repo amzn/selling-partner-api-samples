@@ -114,7 +114,8 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
 
   if (url.pathname === "/health") {
-    return json(res, 200, { status: "ok", service: "lwa-stub", port: PORT });
+    // pid lets stop-sandbox confirm the process it is about to signal is this stub.
+    return json(res, 200, { status: "ok", service: "lwa-stub", port: PORT, pid: process.pid });
   }
 
   // Accept both the production path casing and the /auth/O2/token variant.

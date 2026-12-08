@@ -58,11 +58,50 @@ export const REGIONS = {
   },
 };
 
-/** Consent page where a selling partner authorizes the application. */
+/**
+ * Optional overrides for the consent page, e.g. a local consent stub. When set, the override
+ * is used for every partner of that type. When unset (the default), the consent page is the
+ * partner's own marketplace's Seller Central or Vendor Central URL — see consentEndpoint().
+ */
 export const AUTHORIZE_ENDPOINTS = {
-  seller: env("SELLER_AUTHORIZE_ENDPOINT", "https://sellercentral.amazon.com/apps/authorize/consent"),
-  vendor: env("VENDOR_AUTHORIZE_ENDPOINT", "https://vendorcentral.amazon.com/apps/authorize/consent"),
+  seller: env("SELLER_AUTHORIZE_ENDPOINT", null),
+  vendor: env("VENDOR_AUTHORIZE_ENDPOINT", null),
 };
+
+const CONSENT_PATH = "/apps/authorize/consent";
+
+/** The marketplace entry for a country code or marketplace ID, or null. */
+function findMarketplace(countryOrId) {
+  if (!countryOrId) return null;
+  const key = String(countryOrId).toUpperCase();
+  for (const region of Object.values(REGIONS)) {
+    if (region.marketplaces[key]) return region.marketplaces[key];
+  }
+  for (const region of Object.values(REGIONS)) {
+    for (const m of Object.values(region.marketplaces)) {
+      if (m.id === countryOrId) return m;
+    }
+  }
+  return null;
+}
+
+/**
+ * The consent page a partner visits to authorize the application.
+ *
+ * Per the SP-API website authorization workflow, the URI starts with the Seller Central URL
+ * (sellers) or Vendor Central URL (vendors) of the partner's marketplace, followed by
+ * /apps/authorize/consent. A German seller goes to sellercentral-europe.amazon.com, a
+ * Japanese seller to sellercentral.amazon.co.jp, and so on.
+ *   https://developer-docs.amazon.com/sp-api/docs/website-authorization-workflow
+ */
+export function consentEndpoint({ type = "seller", marketplace } = {}) {
+  const kind = type === "vendor" ? "vendor" : "seller";
+  if (AUTHORIZE_ENDPOINTS[kind]) return AUTHORIZE_ENDPOINTS[kind];
+  const entry = findMarketplace(marketplace);
+  if (!entry) throw new Error(`Unknown marketplace "${marketplace}".`);
+  const host = kind === "vendor" ? entry.vendorCentral : entry.sellerCentral;
+  return `${host}${CONSENT_PATH}`;
+}
 
 export function resolveEndpoint(regionCode = "NA") {
   const region = REGIONS[String(regionCode).toUpperCase()];
@@ -76,17 +115,9 @@ export function resolveEndpoint(regionCode = "NA") {
  */
 export function resolveMarketplaceId(countryOrId) {
   if (!countryOrId) throw new Error("A marketplace country code or ID is required.");
-  const key = String(countryOrId).toUpperCase();
-  for (const region of Object.values(REGIONS)) {
-    const hit = region.marketplaces[key];
-    if (hit) return hit.id;
-  }
-  for (const region of Object.values(REGIONS)) {
-    for (const m of Object.values(region.marketplaces)) {
-      if (m.id === countryOrId) return m.id;
-    }
-  }
-  throw new Error(`Unknown marketplace "${countryOrId}".`);
+  const entry = findMarketplace(countryOrId);
+  if (!entry) throw new Error(`Unknown marketplace "${countryOrId}".`);
+  return entry.id;
 }
 
 /** Region code owning a marketplace, e.g. "US" -> "NA". */

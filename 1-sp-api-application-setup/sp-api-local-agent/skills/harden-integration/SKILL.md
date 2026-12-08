@@ -23,7 +23,8 @@ the API — but it is not a hardened identity system. Before exposing it beyond 
 - **Replace local users with a real identity provider** (OIDC/SAML/Cognito) unless a
   local user table is genuinely sufficient. If you keep local users, enforce password
   policy and add rate limiting / lockout on the login route — the baseline has neither.
-- **Harden the session.** Set a strong random `SESSION_SECRET`, serve over TLS so the
+- **Harden the session.** Sessions are random server-side tokens in the JSON store (no
+  signing secret is involved, so there is none to set). Serve over TLS so the
   cookie's `secure` flag engages (it keys off an `https://` `APP_BASE_URL`), and consider
   shortening the 12-hour session TTL. Sessions live in the JSON store, so item 4 applies
   to them too.

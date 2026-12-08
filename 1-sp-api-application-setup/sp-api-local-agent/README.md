@@ -146,7 +146,8 @@ claude plugin marketplace remove sp-api-local-agent
 
 Two things uninstall does **not** clean up:
 
-- **Permission rules in your project's `.claude/settings.json`.** If you ran `scaffold`, it
+- **Permission rules in your project's `.claude/settings.local.json`** (or
+  `.claude/settings.json` if you scaffolded with `--shared`). If you ran `scaffold`, it
   merged `mcp__plugin_sp-api-app-builder_…` allow/ask entries there. Remove them by hand if
   you don't want them — they become dead no-ops once the plugin's MCP servers are gone.
 - **A dev symlink**, if you installed via the `~/.claude/skills/` method above. Claude Code
@@ -163,7 +164,7 @@ Ask the subagent — "scaffold me an SP-API app" — or invoke the skill directl
 ```
 
 That copies the template into your working directory, seeds `.env` with sandbox defaults,
-extends `.gitignore`, and merges MCP tool permissions into `.claude/settings.json`. Then:
+extends `.gitignore`, and merges MCP tool permissions into `.claude/settings.local.json`. Then:
 
 ```bash
 npm install
@@ -351,8 +352,8 @@ filters such as `CreatedAfter` to depend on when you reset.
 
 ## Safety model
 
-The MCP surface spans three servers, and `scaffold-app` merges **69 tool entries** into
-your settings: **59 pre-approved, 10 set to prompt.**
+The MCP surface spans three servers, and `scaffold-app` merges **67 tool entries** into
+your settings: **57 pre-approved, 10 set to prompt.**
 
 - **SP-API (36 tools).** 28 pre-approved — documentation lookups, catalog exploration,
   workflow authoring, and read-only inspection, none of which have side effects. The
@@ -360,18 +361,25 @@ your settings: **59 pre-approved, 10 set to prompt.**
   `submit_callback`, `extend_callback_timeout`, `abort_execution`, `delete_workflow`, and
   `workflow_to_nodejs`. Those either issue live SP-API calls, run a workflow against
   Amazon, destroy something, or write to disk.
-- **chrome-devtools (33 tools).** 31 pre-approved — navigating, clicking, filling forms,
-  screenshots, and reading the console and network, all confined to the browser session a
-  test drives. Two prompt: `evaluate_script` (arbitrary JavaScript in the page) and
+- **chrome-devtools (31 tools).** 29 pre-approved — navigating, clicking, filling forms,
+  screenshots, and reading the console and network in the browser session a test drives.
+  Two prompt: `evaluate_script` (arbitrary JavaScript in the page) and
   `upload_file` (reads a local file). The extension, PWA, memory-profiling, and
   third-party-tool families are not listed at all, so they fall through to the default
   (prompt) — none is needed to test the SPA.
 
-This split has to live in **your** `.claude/settings.json`, because a plugin's own
-`settings.json` cannot carry `permissions.allow`. `scaffold-app` merges it in and tells
-you what changed. The merge is **additive only** — it never removes an entry, never
-changes a value you set, respects an existing `deny`, and honors wildcards. Pass
-`--no-settings` to manage the file yourself.
+This split has to live in **your** project settings, because a plugin's own
+`settings.json` cannot carry `permissions.allow`. `scaffold-app` merges it into
+`.claude/settings.local.json` — per-user and git-ignored, since pre-approving tools is each
+developer's call — and tells you what changed. Pass `--shared` to write it to the committed
+`.claude/settings.json` instead, so the whole team gets the same rules. The merge is
+**additive only** — it never removes an entry, never changes a value you set, respects an
+existing `deny`, and honors wildcards — and it skips a tool either file already covers.
+Pass `--no-settings` to manage the files yourself.
+
+If you scaffolded before this default changed, the rules are in `.claude/settings.json`;
+move the `mcp__plugin_sp-api-app-builder_…` entries to `settings.local.json` by hand if you
+want them per-user.
 
 In the app itself: refresh tokens, client secrets, and authorization codes never reach a
 log or an HTTP response. Partner records are redacted before crossing an HTTP boundary, and
@@ -379,10 +387,12 @@ the token-rotation audit trail keeps six-character fingerprints instead of token
 partner records themselves do hold the full refresh token, in plaintext — see
 [Hardening](#hardening).
 
-The OAuth endpoints are guarded as well: starting the website flow (`/oauth/authorize`)
-requires a signed-in user, its single-use state is accepted only from that same session, and
-the App Store entry point (`/oauth/appstore`) redirects only to Seller Central or Vendor
-Central over HTTPS.
+The OAuth endpoints are guarded as well. Both entry points require a signed-in user: the
+website flow (`/oauth/authorize`) returns 401 without one, and the App Store entry point
+(`/oauth/appstore`) sends an anonymous visitor to the login page and resumes afterwards. Each
+single-use state is accepted only from the session that started it, and only from the selling
+partner the flow was started for. The App Store entry point redirects only to Seller Central
+or Vendor Central over HTTPS.
 
 ## Hardening
 
@@ -392,7 +402,7 @@ anywhere else, and `harden-integration` walks them with you:
 1. **Development-grade auth with a seeded dev user** — login is required and passwords are
    hashed, but the seeded `DEV_USER` is a shipped credential, there is no login rate
    limiting, and every user can manage every partner. Sessions are random server-side
-   tokens in the JSON store (the `SESSION_SECRET` in `.env` is not currently used), and the
+   tokens in the JSON store (nothing signs the cookie, so there is no session secret), and the
    cookie is `Secure` only when `APP_BASE_URL` is `https://`. Remove the seed, swap in a real
    identity provider (or harden the local one), and serve over TLS before setting `HOST` to
    expose it beyond `127.0.0.1`.

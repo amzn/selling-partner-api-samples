@@ -40,8 +40,9 @@ The template a developer copies is a **shell plus a registry of application modu
   avatar. `pages/` holds Login, the Applications **Home** (a tile grid), and Partner
   Management. Built with `npm run build` into `dist/`.
 - **Applications** (`src/web/apps/`) — one self-contained folder per application. This is
-  the extension seam. The shipped **Order Fulfillment** app is the worked example; it is
-  *not* part of the baseline's responsibility, just a demonstration of the contract.
+  the extension seam. The baseline ships with **no applications**: `registry.js` and
+  `src/server/appApis.js` are empty on purpose, and Home shows an empty state until the
+  first module is registered. `add-business-feature` describes the module contract.
 
 **Auth is real.** The baseline is multi-user: login is required, passwords are
 scrypt-hashed in the store, and a session cookie gates the API. A dev user is seeded from
@@ -82,9 +83,10 @@ is provided, the content under the nav bar is the developer's.**
 - `server.js` (the "api" service) answers SP-API requests from **per-endpoint, hand-written
   stateful handlers** over a shared, persisted store — no generic engine, no recorded
   fixtures. A read returns a stored resource (or 404 `NotFound` if the id was never seeded or
-  created), a list paginates the store, and writes mutate it. Only three APIs are implemented
-  — Reports 2021-06-30, Orders v0, and Fulfillment Inbound (FBA) v2024-03-20, 16 endpoints in
-  all; any operation these APIs define but the mock does not implement, and any unknown path,
+  created), a list paginates the store, and writes mutate it. Four APIs are implemented in
+  full — Reports 2021-06-30, Orders v0, Fulfillment Inbound (FBA) v2024-03-20, and Shipping
+  v2 — plus the two Fulfillment Inbound v0 operations `getLabels` and `getBillOfLading`: 86
+  routes in all (`/health` reports the count). Any operation these APIs define but the mock does not implement, and any unknown path,
   returns an honest **501 Not Implemented** rather than a fabricated 200. Seed data is
   hand-authored to be realistic and to conform to the OpenAPI models (the test suite validates
   each seeded record against its model definition). Seed management is an HTTP admin API under

@@ -11,11 +11,20 @@ code. Identify which before changing code.
 ## First: separate auth from request
 
 Run the connectivity test. It calls `getMarketplaceParticipations`, which needs no
-parameters and returns no PII, so it isolates auth from everything else:
+parameters and returns no PII, so it isolates auth from everything else. The app's API is
+behind the session guard, so sign in first and reuse the cookie:
 
 ```bash
-curl -s -X POST localhost:3000/api/tokens/<partnerId>/test
+curl -s -c cookies.txt -X POST localhost:3000/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"dev@example.com","password":"changeme123"}'
+
+curl -s -b cookies.txt -X POST localhost:3000/api/tokens/<partnerId>/test
 ```
+
+This needs amazon-sandbox or live mode. The local mock does not implement the Sellers API, so
+in sandbox mode the test reports `502` with the mock's `404 NotFound` body; use
+`POST /api/tokens/<partnerId>/refresh` there to check the LWA side alone.
 
 If this succeeds, **auth works** — the problem is in the failing request's parameters,
 path, or permissions, not the credentials. Stop looking at tokens.
@@ -36,7 +45,7 @@ The only fix is reauthorization. Check the token history first — if you see a
 rotation was lost and that is the root cause:
 
 ```bash
-curl -s localhost:3000/api/partners/<partnerId>/token-history
+curl -s -b cookies.txt localhost:3000/api/partners/<partnerId>/token-history
 ```
 
 ### 403 with a valid access token
@@ -82,13 +91,13 @@ implemented APIs) also returns 404.
 
 ### 501 Not Implemented from the local mock
 The path is under one of the implemented API bases (Reports, Orders, FBA Inbound v2024-03-20,
-and the partial FBA Inbound v0) but matches no operation. Reports, Orders, and FBA v2024-03-20
-are implemented in full, so a 501 there almost always means a malformed path or wrong method,
+Shipping v2, and the partial FBA Inbound v0) but matches no operation. Reports, Orders, FBA
+v2024-03-20, and Shipping v2 are implemented in full, so a 501 there almost always means a malformed path or wrong method,
 answered honestly rather than with a fake 200 (message like `GET /foo is not implemented by
 this sandbox.`). The `/fba/inbound/v0` base is the exception: only `getLabels` and
 `getBillOfLading` are implemented there, so a 501 for another v0 operation (e.g. `getShipments`)
 is a genuinely unimplemented operation, not a typo. Check the path and method against `/health`
-(the endpoint count, 66) and the operation list in `start-sandbox`.
+(the endpoint count, 86) and the operation list in `start-sandbox`.
 
 ## Tools
 

@@ -10,10 +10,15 @@
  * token minted by the store; a callback whose state does not verify is rejected rather
  * than exchanged, because that is the one check standing between this endpoint and an
  * attacker grafting their own authorization onto a victim's session.
+ *
+ * Both flows require a signed-in user, and the state is bound to that user's session. The
+ * App Store flow follows the documented sequence: Amazon opens your login URI, the selling
+ * partner signs in to your website, and only then do you redirect back to Amazon. An
+ * anonymous App Store request is sent to the login page first and resumes afterwards.
  */
 
 import { Router } from "express";
-import { AUTHORIZE_ENDPOINTS } from "../lib/regions.js";
+import { AUTHORIZE_ENDPOINTS, consentEndpoint } from "../lib/regions.js";
 import { PARTNER_STATUS, redactPartner } from "../lib/store.js";
 import { requireAuth } from "../middleware/auth.js";
 import { ReauthorizationRequiredError } from "../lib/spApiClient.js";
@@ -44,7 +49,7 @@ export function isAllowedCallbackUri(value) {
   } catch {
     return false;
   }
-  const configuredHosts = Object.values(AUTHORIZE_ENDPOINTS).map((e) => {
+  const configuredHosts = Object.values(AUTHORIZE_ENDPOINTS).filter(Boolean).map((e) => {
     try {
       return new URL(e).host;
     } catch {
@@ -62,13 +67,13 @@ export function oauthRouter({ store, client, config }) {
   const redirectUri = `${config.baseUrl}/oauth/redirect`;
 
   /**
-   * Build the consent URL a partner visits to authorize the application.
+   * Build the consent URL a partner visits to authorize the application. The host is the
+   * Seller Central or Vendor Central URL of the partner's marketplace (consentEndpoint).
    *
    * `version=beta` is required while the application is in draft; a published
    * application must omit it or Amazon rejects the request.
    */
-  function consentUrl({ partner, state, draft }) {
-    const base = AUTHORIZE_ENDPOINTS[partner.type] || AUTHORIZE_ENDPOINTS.seller;
+  function consentUrl({ base, state, draft }) {
     const url = new URL(base);
     url.searchParams.set("application_id", config.applicationId || "");
     url.searchParams.set("state", state);
@@ -90,8 +95,22 @@ export function oauthRouter({ store, client, config }) {
       const partner = store.getPartner(partnerId);
       if (!partner) return res.status(404).json({ error: "Partner not found. Register it first." });
 
-      const state = await store.createState({ partnerId, flow: "website", userId: req.user.userId });
-      const url = consentUrl({ partner, state, draft: draft !== "false" });
+      // Resolve the consent page before minting a state, so a bad marketplace leaves none behind.
+      let base;
+      try {
+        base = consentEndpoint({ type: partner.type, marketplace: partner.marketplaceId || partner.marketplace });
+      } catch (err) {
+        return res.status(400).json({ error: err.message, code: "UNKNOWN_MARKETPLACE" });
+      }
+
+      const state = await store.createState({
+        partnerId,
+        flow: "website",
+        userId: req.user.userId,
+        // If the partner's selling partner ID is already known, the callback must match it.
+        sellingPartnerId: partner.amazonId || null,
+      });
+      const url = consentUrl({ base, state, draft: draft !== "false" });
       res.json({ authorizationUrl: url, state, redirectUri });
     } catch (err) {
       next(err);
@@ -99,9 +118,14 @@ export function oauthRouter({ store, client, config }) {
   });
 
   /**
-   * App Store flow entry. Amazon calls this with amazon_callback_uri, amazon_state and
-   * selling_partner_id, and expects a redirect back to amazon_callback_uri carrying our
-   * own state alongside theirs.
+   * App Store flow entry (the application's login URI). Amazon calls this with
+   * amazon_callback_uri, amazon_state and selling_partner_id, and expects a redirect back to
+   * amazon_callback_uri carrying our own state alongside theirs.
+   *
+   * The caller must be signed in. Without that, anyone who can reach the port could name an
+   * existing partner's selling_partner_id, read the state from the Location header, and
+   * attach their own authorization to that partner at the callback. An anonymous request is
+   * redirected to the login page, which returns here with the same query string.
    */
   router.get("/appstore", async (req, res, next) => {
     try {
@@ -117,18 +141,33 @@ export function oauthRouter({ store, client, config }) {
         });
       }
 
-      // Amazon initiated this, so no partner record exists yet. Create a placeholder so
-      // the callback has something to attach the refresh token to.
-      let partner = sellingPartnerId ? store.findPartnerByAmazonId(sellingPartnerId) : null;
+      if (!sellingPartnerId) {
+        return res.status(400).json({ error: "selling_partner_id is required." });
+      }
+
+      // Sign in first, then resume this exact request. Nothing is looked up or created
+      // until the caller is authenticated.
+      if (!req.user) {
+        return res.redirect(`/login?next=${encodeURIComponent(req.originalUrl)}`);
+      }
+
+      // Reuse the partner this selling partner ID already belongs to, or create a
+      // placeholder so the callback has something to attach the refresh token to.
+      let partner = store.findPartnerByAmazonId(sellingPartnerId);
       if (!partner) {
         partner = await store.createPartner({
-          name: sellingPartnerId ? `App Store partner ${sellingPartnerId}` : "App Store partner",
+          name: `App Store partner ${sellingPartnerId}`,
           amazonId: sellingPartnerId,
           status: PARTNER_STATUS.PENDING_AUTH,
         });
       }
 
-      const state = await store.createState({ partnerId: partner.partnerId, flow: "appstore" });
+      const state = await store.createState({
+        partnerId: partner.partnerId,
+        flow: "appstore",
+        userId: req.user.userId,
+        sellingPartnerId,
+      });
       const url = new URL(callbackUri);
       url.searchParams.set("redirect_uri", redirectUri);
       url.searchParams.set("amazon_state", amazonState);
@@ -162,12 +201,20 @@ export function oauthRouter({ store, client, config }) {
         });
       }
 
-      // A website-flow state belongs to the user who started it. (App Store states have no
-      // user: Amazon sends the selling partner, who has no account here.)
-      if (stateRecord.flow === "website" && stateRecord.userId !== req.user?.userId) {
+      // Every state belongs to the signed-in user who started the flow.
+      if (!stateRecord.userId || stateRecord.userId !== req.user?.userId) {
         return res.status(403).json({
           error: "This authorization was started by a different session. Sign in and restart it.",
           code: "STATE_SESSION_MISMATCH",
+        });
+      }
+
+      // The authorization must come from the selling partner the flow was started for.
+      // Checked before the code exchange, so a mismatched callback never yields a token.
+      if (stateRecord.sellingPartnerId && sellingPartnerId !== stateRecord.sellingPartnerId) {
+        return res.status(400).json({
+          error: "The authorizing selling partner does not match the one this flow was started for.",
+          code: "SELLING_PARTNER_MISMATCH",
         });
       }
 
@@ -187,7 +234,7 @@ export function oauthRouter({ store, client, config }) {
       }
       const partner = await store.updatePartner(stateRecord.partnerId, {
         refreshToken: tokens.refreshToken,
-        amazonId: sellingPartnerId || store.getPartner(stateRecord.partnerId)?.amazonId,
+        amazonId: stateRecord.sellingPartnerId || sellingPartnerId || store.getPartner(stateRecord.partnerId)?.amazonId,
         status: PARTNER_STATUS.ACTIVE,
         authorizedAt: new Date().toISOString(),
       });

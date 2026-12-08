@@ -80,7 +80,10 @@ async function start(service) {
     env: process.env,
   });
   child.unref();
-  await writeFile(join(STATE_DIR, `${service.name}.pid`), String(child.pid), "utf8");
+  // Record what was started, not just the PID, so stop-sandbox can verify ownership before
+  // signalling: a PID alone may since have been recycled by an unrelated process.
+  const record = { pid: child.pid, script: join(SANDBOX_DIR, service.script), port: service.port };
+  await writeFile(join(STATE_DIR, `${service.name}.pid`), `${JSON.stringify(record)}\n`, "utf8");
 
   // The replay mock parses 60+ OpenAPI documents before it listens, so allow real time.
   const info = await waitForHealth(service.port);

@@ -63,7 +63,8 @@ export function buildServer({ store, port = 9120, latencyMs = 0 } = {}) {
       const pathname = url.pathname;
 
       if (pathname === "/health") {
-        return json(res, 200, { status: "ok", service: "api", port, operations: operationCount });
+        // pid lets stop-sandbox confirm the process it is about to signal is this server.
+        return json(res, 200, { status: "ok", service: "api", port, pid: process.pid, operations: operationCount });
       }
 
       if (maybeInjectError(req, res)) return;

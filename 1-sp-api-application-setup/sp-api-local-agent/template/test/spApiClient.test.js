@@ -17,7 +17,7 @@ import { join } from "node:path";
 
 import { SpApiClient, ReauthorizationRequiredError, SpApiError, SCOPES } from "../src/server/lib/spApiClient.js";
 import { openStore, redactPartner, redactUser, PARTNER_STATUS } from "../src/server/lib/store.js";
-import { resolveMarketplaceId, regionForMarketplace, resolveEndpoint } from "../src/server/lib/regions.js";
+import { resolveMarketplaceId, regionForMarketplace, resolveEndpoint, consentEndpoint } from "../src/server/lib/regions.js";
 
 // --- a minimal LWA + SP-API test double -------------------------------------
 
@@ -352,6 +352,26 @@ describe("store", () => {
     assert.ok(!(stale in store.data.oauthState), "the expired token should have been pruned");
   });
 
+  test("inherited property names are not records", async () => {
+    for (const key of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
+      assert.equal(await store.consumeState(key), null, `state ${key}`);
+      assert.equal(store.getPartner(key), null, `partner ${key}`);
+      assert.equal(store.getUser(key), null, `user ${key}`);
+      assert.equal(store.getSessionUser(key), null, `session ${key}`);
+      assert.equal(await store.updatePartner(key, { name: "x" }), null, `update ${key}`);
+    }
+    assert.equal(Object.getPrototypeOf(store.data.partners), null, "the partners table keeps a null prototype");
+  });
+
+  test("a store reloaded from disk keeps its records and its null-prototype tables", async () => {
+    const partner = await store.createPartner({ name: "Persisted", refreshToken: "Atzr|P" });
+    const state = await store.createState({ partnerId: partner.partnerId });
+    const reloaded = await openStore(store.path);
+    assert.equal(reloaded.getPartner(partner.partnerId)?.name, "Persisted");
+    assert.equal(reloaded.getPartner("__proto__"), null);
+    assert.equal((await reloaded.consumeState(state))?.partnerId, partner.partnerId);
+  });
+
   test("token history stores fingerprints, never whole tokens", async () => {
     await store.recordTokenEvent({
       partnerId: "p",
@@ -461,6 +481,46 @@ describe("regions", () => {
   test("rejects unknown marketplaces and regions", () => {
     assert.throws(() => resolveMarketplaceId("ZZ"), /Unknown marketplace/);
     assert.throws(() => resolveEndpoint("XX"), /Unknown region/);
+  });
+
+  // Hosts from the SP-API docs: Seller Central URLs and Vendor Central URLs by marketplace.
+  const CENTRAL_HOSTS = {
+    CA: ["https://sellercentral.amazon.ca", "https://vendorcentral.amazon.ca"],
+    US: ["https://sellercentral.amazon.com", "https://vendorcentral.amazon.com"],
+    MX: ["https://sellercentral.amazon.com.mx", "https://vendorcentral.amazon.com.mx"],
+    BR: ["https://sellercentral.amazon.com.br", "https://vendorcentral.amazon.com.br"],
+    ES: ["https://sellercentral-europe.amazon.com", "https://vendorcentral.amazon.es"],
+    UK: ["https://sellercentral-europe.amazon.com", "https://vendorcentral.amazon.co.uk"],
+    FR: ["https://sellercentral-europe.amazon.com", "https://vendorcentral.amazon.fr"],
+    BE: ["https://sellercentral.amazon.com.be", "https://vendorcentral.amazon.com.be"],
+    NL: ["https://sellercentral.amazon.nl", "https://vendorcentral.amazon.nl"],
+    DE: ["https://sellercentral-europe.amazon.com", "https://vendorcentral.amazon.de"],
+    IT: ["https://sellercentral-europe.amazon.com", "https://vendorcentral.amazon.it"],
+    SE: ["https://sellercentral.amazon.se", "https://vendorcentral.amazon.se"],
+    PL: ["https://sellercentral.amazon.pl", "https://vendorcentral.amazon.pl"],
+    EG: ["https://sellercentral.amazon.eg", "https://vendorcentral.amazon.me"],
+    TR: ["https://sellercentral.amazon.com.tr", "https://vendorcentral.amazon.com.tr"],
+    SA: ["https://sellercentral.amazon.sa", "https://vendorcentral.amazon.me"],
+    AE: ["https://sellercentral.amazon.ae", "https://vendorcentral.amazon.me"],
+    IN: ["https://sellercentral.amazon.in", "https://www.vendorcentral.in"],
+    SG: ["https://sellercentral.amazon.sg", "https://vendorcentral.amazon.com.sg"],
+    AU: ["https://sellercentral.amazon.com.au", "https://vendorcentral.amazon.com.au"],
+    JP: ["https://sellercentral.amazon.co.jp", "https://vendorcentral.amazon.co.jp"],
+  };
+
+  test("the consent page is the partner's own marketplace's Seller or Vendor Central", () => {
+    for (const [country, [seller, vendor]] of Object.entries(CENTRAL_HOSTS)) {
+      assert.equal(consentEndpoint({ type: "seller", marketplace: country }), `${seller}/apps/authorize/consent`, country);
+      assert.equal(consentEndpoint({ type: "vendor", marketplace: country }), `${vendor}/apps/authorize/consent`, country);
+    }
+  });
+
+  test("the consent page resolves from a marketplace ID too, and rejects unknown ones", () => {
+    assert.equal(
+      consentEndpoint({ type: "seller", marketplace: "A1VC38T7YXB528" }),
+      "https://sellercentral.amazon.co.jp/apps/authorize/consent"
+    );
+    assert.throws(() => consentEndpoint({ type: "seller", marketplace: "ZZ" }), /Unknown marketplace/);
   });
 });
 

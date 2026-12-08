@@ -52,8 +52,24 @@ Two one-line registrations wire it in — nothing else in the shell is edited:
   folder still owns both halves.)
 
 The UI reads the active partner from the shell with `usePartner()` and calls its own
-backend at `apiBase`. Copy the shipped `order-fulfillment` app as the reference — it
-demonstrates the sidebar layout, the partner-scoped fetch, and the router shape.
+backend at `apiBase`. The baseline ships with no applications to copy, so start from this
+descriptor shape (the fields are what Home and the router read):
+
+```jsx
+// src/web/apps/my-app/index.jsx
+import { MyApp } from "./ui/MyApp.jsx";
+
+export default {
+  id: "my-app",
+  name: "My App",
+  description: "One line shown on the Home tile.",
+  icon: "📦",               // optional
+  path: "/apps/my-app/*",    // mounted inside the nav shell
+  link: "/apps/my-app",      // where the Home tile links (defaults to path)
+  Component: MyApp,
+  apiBase: "/api/apps/my-app",
+};
+```
 
 ## 1. Look up the operation in the model before writing anything
 
@@ -125,9 +141,10 @@ The route is already behind the session guard — the server mounts every app ro
 
 Build the React UI under `src/web/apps/<id>/ui/` — this is everything below the nav bar,
 and it is entirely yours. Read the active partner with `usePartner()`, call your backend
-at the descriptor's `apiBase`, and render whatever the feature needs (the `order-fulfillment`
-example uses a left sidebar, but a module can render anything). Then fill in `index.jsx`
-and add the two registry lines from §0.
+at the descriptor's `apiBase`, and render whatever the feature needs (a left sidebar, a table, a
+form). `usePartner()` returns `{ activePartner, activeId, partners, … }`; send `activeId` as
+the `partnerId` your backend reads. Then fill in `index.jsx` and add the two registry lines
+from §0.
 
 Rules that matter for the backend:
 
@@ -175,12 +192,12 @@ mismatch with the model as a bug even when the sandbox is green.
 
 **Sandbox verification (runtime).** Once the calls match the contract, run them against the
 sandbox to prove the wiring, the token lifecycle, and your error handling actually execute.
-Confirm the operation is implemented (only Reports, Orders, and FBA Inbound are — see
-`start-sandbox`), then call your route (through the app's `apiBase`, with a session cookie —
+Confirm the operation is implemented (only Reports, Orders v0, FBA Inbound, and Shipping
+v2 are, plus the two FBA Inbound v0 label operations — see `start-sandbox`), then call your route (through the app's `apiBase`, with a session cookie —
 see the login curl in `scaffold-app`, or just drive it from the UI):
 
 ```bash
-curl 'localhost:9120/health'                 # {status,service,port,operations:66}
+curl 'localhost:9120/health'                 # {status,service,port,operations:86}
 curl 'localhost:9120/__admin/state/orders'   # what is seeded in a collection
 ```
 

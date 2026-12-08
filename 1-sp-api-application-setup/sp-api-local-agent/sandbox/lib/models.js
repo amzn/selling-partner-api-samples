@@ -7,9 +7,11 @@
  * those model files and exposes their `definitions` and per-operation request/response
  * schemas; schema.js turns a schema + these definitions into validation or synthesis.
  *
- * The models are not vendored — they ship inside the sp-api-dev-mcp npm package that
- * bin/start-sandbox clones into sandbox/.cache. Resolve from there (or SP_API_MODELS_DIR)
- * so the corpus always matches a real release.
+ * The models are not vendored — they ship inside the sp-api-dev-mcp npm package, which the
+ * developer installs once into sandbox/.cache/spec-cache (see the README; start-sandbox does
+ * not fetch it). Resolve from there (or SP_API_MODELS_DIR) so the corpus always matches a
+ * real release. Loading is lazy: the servers run without the models, and only
+ * /__admin/regenerate and the seed-schema test need them.
  */
 
 import { readFileSync, existsSync } from "node:fs";
@@ -51,7 +53,8 @@ export function getModel(api) {
   if (!MODELS_DIR) {
     throw new Error(
       "OpenAPI models not found. Expected them under sandbox/.cache/spec-cache " +
-        "(populated by start-sandbox) or at $SP_API_MODELS_DIR."
+        "(npm install --prefix sandbox/.cache/spec-cache @amazon-sp-api-release/sp-api-dev-mcp) " +
+        "or at $SP_API_MODELS_DIR."
     );
   }
   const model = JSON.parse(readFileSync(join(MODELS_DIR, rel), "utf8"));

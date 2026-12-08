@@ -175,6 +175,24 @@ describe("regression: OAuth and session hardening", () => {
     assert.equal(authed.status, 200);
   });
 
+  test("/oauth/authorize sends each partner to its own marketplace's consent page", async () => {
+    const call = await signedIn();
+    const cases = [
+      [{ marketplace: "US" }, "sellercentral.amazon.com"],
+      [{ marketplace: "DE" }, "sellercentral-europe.amazon.com"],
+      [{ marketplace: "JP" }, "sellercentral.amazon.co.jp"],
+      [{ marketplace: "DE", type: "vendor" }, "vendorcentral.amazon.de"],
+    ];
+    for (const [extra, host] of cases) {
+      const partner = await createPartner(call, extra);
+      const res = await call(`/oauth/authorize?partnerId=${partner.partnerId}`);
+      assert.equal(res.status, 200);
+      const url = new URL((await res.json()).authorizationUrl);
+      assert.equal(url.host, host, JSON.stringify(extra));
+      assert.equal(url.pathname, "/apps/authorize/consent");
+    }
+  });
+
   test("a website-flow state is only accepted from the session that started it", async () => {
     const owner = await signedIn();
     const partner = await createPartner(owner);
@@ -200,14 +218,92 @@ describe("regression: OAuth and session hardening", () => {
     assert.equal(after, before, "rejected App Store requests must not create partner records");
   });
 
-  test("/oauth/appstore redirects to a genuine Seller Central callback", async () => {
-    const uri = "https://sellercentral.amazon.co.uk/apps/authorize/confirm/amzn1.sp.solution.x";
-    const res = await fetch(
-      `${baseUrl}/oauth/appstore?amazon_callback_uri=${encodeURIComponent(uri)}&amazon_state=s&selling_partner_id=AREG1`,
-      { redirect: "manual" }
-    );
+  const APPSTORE_CALLBACK = "https://sellercentral.amazon.co.uk/apps/authorize/confirm/amzn1.sp.solution.x";
+  const appstorePath = (sellingPartnerId) =>
+    `/oauth/appstore?amazon_callback_uri=${encodeURIComponent(APPSTORE_CALLBACK)}` +
+    `&amazon_state=s&selling_partner_id=${sellingPartnerId}`;
+
+  test("/oauth/appstore redirects a signed-in user to a genuine Seller Central callback", async () => {
+    const call = await signedIn();
+    const res = await call(appstorePath("AREG1"), { redirect: "manual" });
     assert.equal(res.status, 302);
-    assert.ok(res.headers.get("location").startsWith("https://sellercentral.amazon.co.uk/"));
+    const location = new URL(res.headers.get("location"));
+    assert.equal(location.origin, "https://sellercentral.amazon.co.uk");
+    assert.ok(location.searchParams.get("state"), "the redirect should carry our state");
+  });
+
+  test("an anonymous /oauth/appstore request is sent to sign in, and issues no state or partner", async () => {
+    const call = await signedIn();
+    const before = (await (await call("/api/partners")).json()).partners.length;
+
+    const path = appstorePath("AANON1");
+    const res = await fetch(`${baseUrl}${path}`, { redirect: "manual" });
+    assert.equal(res.status, 302);
+    const location = res.headers.get("location");
+    assert.equal(location, `/login?next=${encodeURIComponent(path)}`);
+    assert.ok(!location.includes("state="), "no state may be issued to an anonymous caller");
+
+    const after = (await (await call("/api/partners")).json()).partners.length;
+    assert.equal(after, before, "anonymous App Store requests must not create partner records");
+  });
+
+  test("an App Store state is only accepted from the session that started it", async () => {
+    const owner = await signedIn();
+    const res = await owner(appstorePath("AREG2"), { redirect: "manual" });
+    const state = new URL(res.headers.get("location")).searchParams.get("state");
+
+    const anon = await fetch(
+      `${baseUrl}/oauth/redirect?state=${state}&spapi_oauth_code=attacker&selling_partner_id=AREG2`
+    );
+    assert.equal(anon.status, 403);
+    assert.equal((await anon.json()).code, "STATE_SESSION_MISMATCH");
+  });
+
+  test("a callback from a different selling partner cannot take over an existing partner", async () => {
+    const call = await signedIn();
+    // The first App Store visit creates the partner record for AVICTIM; the operator then revokes it.
+    await call(appstorePath("AVICTIM"), { redirect: "manual" });
+    const victim = (await (await call("/api/partners")).json()).partners.find((p) => p.amazonId === "AVICTIM");
+    assert.ok(victim, "the App Store flow should have created a partner for AVICTIM");
+    await call(`/api/partners/${victim.partnerId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "REVOKED" }),
+    });
+
+    const res = await call(appstorePath("AVICTIM"), { redirect: "manual" });
+    const state = new URL(res.headers.get("location")).searchParams.get("state");
+    const callback = await call(
+      `/oauth/redirect?state=${state}&spapi_oauth_code=code&selling_partner_id=AATTACKER`
+    );
+    assert.equal(callback.status, 400);
+    assert.equal((await callback.json()).code, "SELLING_PARTNER_MISMATCH");
+
+    const { partner } = await (await call(`/api/partners/${victim.partnerId}`)).json();
+    assert.equal(partner.status, "REVOKED", "the partner must keep the status the operator set");
+    assert.equal(partner.amazonId, "AVICTIM");
+  });
+
+  test("inherited property names are rejected as states and partner ids", async () => {
+    const call = await signedIn();
+    for (const key of ["__proto__", "constructor"]) {
+      const redirect = await call(`/oauth/redirect?state=${key}&spapi_oauth_code=x`);
+      assert.equal(redirect.status, 400, `state=${key}`);
+      assert.equal((await redirect.json()).code, "INVALID_STATE");
+    }
+
+    const before = (await (await call("/api/partners")).json()).partners.length;
+    assert.equal((await call("/api/partners/__proto__")).status, 404);
+    assert.equal((await call("/api/partners/constructor")).status, 404);
+    const patch = await call("/api/partners/__proto__", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "x" }),
+    });
+    assert.equal(patch.status, 404);
+    assert.equal((await call("/api/partners/hasOwnProperty")).status, 404, "the partners table is intact");
+    const after = (await (await call("/api/partners")).json()).partners.length;
+    assert.equal(after, before);
   });
 
   test("a REVOKED partner cannot mint tokens", async () => {

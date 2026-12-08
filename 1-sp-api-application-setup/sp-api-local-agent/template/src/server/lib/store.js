@@ -14,7 +14,23 @@ import { randomUUID, randomBytes, scryptSync, timingSafeEqual } from "node:crypt
 
 const DEFAULT_PATH = process.env.STORE_PATH || join(process.cwd(), ".data", "store.json");
 
-const EMPTY = { partners: {}, oauthState: {}, tokenHistory: [], users: {}, sessions: {} };
+/** Collections keyed by ids, tokens, and states that arrive in requests. */
+const KEYED = ["partners", "oauthState", "users", "sessions"];
+
+/**
+ * A lookup table with no prototype. Keys here come from request input, so on a plain `{}`
+ * a key like "__proto__" or "constructor" would resolve to an inherited value (and writing
+ * "__proto__" would replace the object's prototype). With no prototype they are ordinary
+ * missing keys, and writing one creates an ordinary own property.
+ */
+const table = (entries = {}) => Object.assign(Object.create(null), entries);
+
+/** A fresh, empty store document. Loaded data is copied over it, keyed collections included. */
+function emptyData(loaded = {}) {
+  const data = { tokenHistory: [], ...loaded };
+  for (const key of KEYED) data[key] = table(loaded[key]);
+  return data;
+}
 
 /** Session lifetime. A cookie older than this is rejected and pruned. */
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -74,14 +90,14 @@ export function redactPartner(partner) {
 export class Store {
   constructor(path = DEFAULT_PATH) {
     this.path = path;
-    this.data = structuredClone(EMPTY);
+    this.data = emptyData();
     this.queue = Promise.resolve();
   }
 
   async init() {
     try {
       const raw = await readFile(this.path, "utf8");
-      this.data = { ...structuredClone(EMPTY), ...JSON.parse(raw) };
+      this.data = emptyData(JSON.parse(raw));
     } catch (err) {
       if (err.code !== "ENOENT") throw err;
       await mkdir(dirname(this.path), { recursive: true });
@@ -193,7 +209,8 @@ export class Store {
   /** Verify and consume a state token. Returns null when missing or expired. */
   consumeState(state) {
     return this.#write(() => {
-      const record = this.data.oauthState[state];
+      // Own keys only: this is the CSRF check, so it must not depend on how the table was built.
+      const record = Object.hasOwn(this.data.oauthState, state) ? this.data.oauthState[state] : null;
       delete this.data.oauthState[state];
       this.#pruneExpiredState();
       if (!record) return null;

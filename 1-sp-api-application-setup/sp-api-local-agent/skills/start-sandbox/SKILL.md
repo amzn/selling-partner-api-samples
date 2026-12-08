@@ -154,10 +154,17 @@ values.
 ## Where the models come from
 
 The OpenAPI models are **not** vendored here — they ship inside the
-`@amazon-sp-api-release/sp-api-dev-mcp` npm package, which `start-sandbox` clones into
-`sandbox/.cache`. The schema engine loads them from there to validate the seed data and
-synthesize schema-conformant records, so the shapes always match a real release. Point it
-elsewhere with `SP_API_MODELS_DIR=/path/to/models`.
+`@amazon-sp-api-release/sp-api-dev-mcp` npm package. `start-sandbox` does **not** fetch them,
+and the servers do not need them to run. They are needed only by the plugin's seed-schema
+test and by `/__admin/regenerate`, which use them to validate seed data and synthesize
+schema-conformant records. Install them once (needs network) from the plugin root:
+
+```bash
+npm install --prefix sandbox/.cache/spec-cache @amazon-sp-api-release/sp-api-dev-mcp
+```
+
+Or point `SP_API_MODELS_DIR=/path/to/models` at an existing copy of the package's
+`bundled-servers/models` directory.
 
 ## Limits worth stating plainly
 

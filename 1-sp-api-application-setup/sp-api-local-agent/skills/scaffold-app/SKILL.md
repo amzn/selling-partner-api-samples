@@ -7,8 +7,9 @@ description: Copy the SP-API application baseline (LWA auth, token lifecycle, OA
 
 Copies a working local application into the developer's directory: a Node.js + Express
 backend and a React (Vite) single-page frontend forming a **multi-user application
-shell**. It is not a skeleton — the auth is complete, a worked example application ships
-with it, and its tests pass immediately.
+shell**. It is not a skeleton — the auth is complete and its tests pass immediately. It
+ships with no business applications: the registry is empty, and the developer's first module
+is added with `add-business-feature`.
 
 The developer copies this into their own workspace and adds their applications there. The
 baseline provides the shell (multi-user auth, top nav, partner selector, Partner
@@ -42,9 +43,9 @@ scaffold
 
 This copies the template (backend under `src/server/`, the React SPA under `src/web/`,
 tests, and build config), seeds `.env` with sandbox defaults, adds `node_modules/`,
-`dist/`, `.env`, and `.data/` to `.gitignore`, and merges MCP tool permissions into
-`.claude/settings.json`. It never overwrites an existing file and never removes an
-existing settings entry — re-running is safe.
+`dist/`, `.env`, `.data/`, and `.claude/settings.local.json` to `.gitignore`, and merges MCP
+tool permissions into `.claude/settings.local.json`. It never overwrites an existing file and
+never removes an existing settings entry — re-running is safe.
 
 **2. Install, build, and verify.**
 
@@ -97,19 +98,33 @@ Take the returned `partnerId` and run the connectivity test:
 curl -s -b cookies.txt -X POST localhost:3000/api/tokens/<partnerId>/test
 ```
 
-A response with `"ok": true` and a marketplace payload means LWA token acquisition and an
-SP-API call both worked. The easier path is the UI at http://localhost:3000 — sign in,
-add the partner in Partner Management, and click **Test**.
+What to expect depends on the mode:
+
+- **Sandbox mode (the default):** the test returns **`502`** with the mock's
+  `404 NotFound` body. That is expected — the test calls the Sellers API
+  (`getMarketplaceParticipations`), which the local mock does not implement. To confirm the
+  LWA side, call `curl -s -b cookies.txt -X POST localhost:3000/api/tokens/<partnerId>/refresh`
+  instead: `{"ok": true, "expiresIn": 3600, ...}` means the token exchange worked.
+- **amazon-sandbox or live mode:** a response with `"ok": true` and a marketplace payload
+  means LWA token acquisition and an SP-API call both worked.
+
+The UI at http://localhost:3000 does the same: sign in, add the partner in Partner
+Management, and click **Test** (or **Refresh** in sandbox mode).
 
 ## What the settings merge does
 
-`scaffold` writes the developer's `.claude/settings.json` because a plugin cannot ship
-`permissions.allow` — that file is the only place the MCP permission split can live.
+`scaffold` writes the developer's project settings because a plugin cannot ship
+`permissions.allow` — project settings are the only place the MCP permission split can live.
+By default it writes `.claude/settings.local.json`, which is per-user and git-ignored:
+pre-approving tools is each developer's decision, not something to commit for the team.
+If the developer wants the rules shared with everyone who clones the repo, rerun with
+`--shared` to write the committed `.claude/settings.json` instead. Rules already present in
+either file are not added again.
 
-It adds 69 tool entries across three MCP servers: 59 pre-approved and 10 set to prompt.
+It adds 67 tool entries across three MCP servers: 57 pre-approved and 10 set to prompt.
 The 36 SP-API tools split 28 pre-approved (documentation lookups, catalog exploration,
 workflow authoring, read-only inspection) / 8 prompt (anything issuing a live SP-API call,
-executing a workflow, deleting, or writing to disk). The 33 chrome-devtools tools split 31
+executing a workflow, deleting, or writing to disk). The 31 chrome-devtools tools split 29
 pre-approved (driving and inspecting the SPA under test — navigate, click, fill,
 screenshot, console, network) / 2 prompt (`evaluate_script` runs arbitrary JS in the page,
 `upload_file` reads a local file).
@@ -125,7 +140,7 @@ manage it themselves.
 
 Tell them what they have: a running multi-user application shell (login, top nav, partner
 selector, Partner Management), the complete auth baseline behind it, an offline sandbox,
-a worked example application (Order Fulfillment), and passing tests. Make the scope split
+an empty application registry ready for their first module, and passing tests. Make the scope split
 explicit — the baseline owns the shell and auth; they build their applications under the
 nav bar.
 
