@@ -92,7 +92,7 @@ export const exploreCatalogSchema = z.object({
     .string()
     .optional()
     .describe(
-      "Extract specific nested object using dot notation (e.g., 'Order.ShippingAddress')",
+      "Extract specific nested object using dot notation (e.g., 'Order.recipient.deliveryAddress')",
     ),
 });
 

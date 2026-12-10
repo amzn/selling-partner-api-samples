@@ -207,7 +207,7 @@ export async function handleFetchTask(state) {
  *
  * The workflow task contains full request specification:
  * - method: HTTP method (GET, POST, PUT, DELETE)
- * - path: API path (e.g., /orders/v0/orders/{orderId})
+ * - path: API path (e.g., /orders/2026-01-01/orders/{orderId})
  * - pathParams: Path parameter values
  * - queryParams: Query parameters
  * - body: Request body for POST/PUT
@@ -240,7 +240,7 @@ export async function handleSPAPITask(state, input, spApiClient) {
   if (!requestSpec.path) {
     throw new TaskError(
       'MissingPath',
-      'SP-API task requires "path" in Parameters (e.g., /orders/v0/orders)'
+      'SP-API task requires "path" in Parameters (e.g., /orders/2026-01-01/orders)'
     );
   }
 
