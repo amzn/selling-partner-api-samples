@@ -246,7 +246,7 @@ OUTPUT CHAINING:
       {
         description:
           "Execute Amazon Selling Partner API requests with specified endpoint and parameters. " +
-          "Handles authentication, request signing, parameter validation, and response formatting. " +
+          "Handles LWA OAuth authentication (with optional Restricted Data Token support), automatic 429 retry, parameter validation, and response formatting. " +
           "Use sp_api_explore_catalog first to discover available endpoints and their required parameters.",
         inputSchema: executeApiSchema,
       },

@@ -76,7 +76,7 @@ export function createCallbackTools() {
     },
     {
       name: 'submit_callback',
-      description: 'Submit a response to a pending callback and automatically resume execution. Returns the next callback or final status.',
+      description: 'Submit a human-approved response to a pending callback and automatically resume execution. Only call this after receiving explicit confirmation from the user — never auto-approve on the user\'s behalf. Returns the next callback or final status.',
       inputSchema: {
         type: 'object',
         properties: {

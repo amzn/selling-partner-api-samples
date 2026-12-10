@@ -2,9 +2,95 @@
 
 import { z } from "zod";
 import axios from "axios";
+import { URL } from "url";
+import { setTimeout as delay } from "timers/promises";
 import { ApiCatalog, ApiEndpoint, ApiParameter } from "../types/api-catalog.js";
 import { logger } from "../utils/logger.js";
-import { SpApiAuthenticator } from "../auth/sp-api-auth.js";
+import {
+  RestrictedDataTokenOptions,
+  SpApiAuthenticator,
+} from "../auth/sp-api-auth.js";
+
+const SENSITIVE_HEADER_PATTERN = /(token|auth|secret|key|cookie)/i;
+
+export function redactHeaders(
+  headers?: Record<string, any>,
+): Record<string, string> {
+  if (!headers) {
+    return {};
+  }
+  const redacted: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (SENSITIVE_HEADER_PATTERN.test(key)) {
+      redacted[key] = "[REDACTED]";
+    } else if (value !== undefined && value !== null) {
+      redacted[key] = Array.isArray(value) ? value.join(", ") : String(value);
+    }
+  }
+  return redacted;
+}
+
+function getHeaderCaseInsensitive(
+  headers: Record<string, any> | undefined,
+  targetKey: string,
+): string | undefined {
+  if (!headers) {
+    return undefined;
+  }
+  const lowerTarget = targetKey.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (
+      key.toLowerCase() === lowerTarget &&
+      value !== undefined &&
+      value !== null
+    ) {
+      return Array.isArray(value) ? String(value[0]) : String(value);
+    }
+  }
+  return undefined;
+}
+
+export function getRetryDelayMs(
+  headers: Record<string, any> | undefined,
+  attempt: number,
+  baseDelayMs: number,
+  maxDelayMs: number,
+): number {
+  const retryAfter = getHeaderCaseInsensitive(headers, "retry-after");
+  if (retryAfter !== undefined) {
+    const trimmed = retryAfter.trim();
+    const numericSeconds = Number(trimmed);
+    if (!Number.isNaN(numericSeconds) && numericSeconds >= 0) {
+      return Math.min(Math.round(numericSeconds * 1000), maxDelayMs);
+    }
+    const retryDateMs = Date.parse(trimmed);
+    if (!Number.isNaN(retryDateMs)) {
+      return Math.min(Math.max(0, retryDateMs - Date.now()), maxDelayMs);
+    }
+  }
+
+  let delayMs = baseDelayMs * Math.pow(2, attempt);
+
+  const rateLimitHeader = getHeaderCaseInsensitive(
+    headers,
+    "x-amzn-ratelimit-limit",
+  );
+  if (rateLimitHeader !== undefined) {
+    const ratePerSecond = Number(rateLimitHeader);
+    if (!Number.isNaN(ratePerSecond) && ratePerSecond > 0) {
+      delayMs = Math.max(delayMs, Math.ceil(1000 / ratePerSecond));
+    }
+  }
+
+  return Math.min(delayMs, maxDelayMs);
+}
+
+export interface ExecuteApiOptions {
+  maxRetries?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
 
 export const executeApiSchema = z.object({
   endpoint: z
@@ -36,6 +122,19 @@ export const executeApiSchema = z.object({
       "SP-API selling region. Accepts: 'NA' | 'EU' | 'FE' (preferred), or " +
         "ISO country codes ('US', 'CA', 'MX', 'BR', 'UK', 'GB', 'DE', 'FR', 'IT', 'ES', 'IN', 'JP', 'AU', 'SG'). " +
         "If omitted, falls back to the SP_API_REGION env var, then warns and uses NA.",
+    ),
+  useRdt: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe(
+      "Request a Restricted Data Token (RDT) via POST /tokens/2021-03-01/restrictedDataToken before executing the request. Required for legacy SP-API operations that access PII (not needed for Orders API v2026-01-01).",
+    ),
+  rdtDataElements: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Optional dataElements to include in the RDT request (e.g., ['buyerInfo', 'shippingAddress']). Implies useRdt=true when provided.",
     ),
 });
 
@@ -135,16 +234,30 @@ interface ExecutionResult {
 }
 
 export class ExecuteApiTool {
+  private readonly maxRetries: number;
+  private readonly baseDelayMs: number;
+  private readonly maxDelayMs: number;
+  private readonly sleep: (ms: number) => Promise<void>;
+
   constructor(
     private catalog: ApiCatalog,
     private authenticator: SpApiAuthenticator,
-  ) {}
+    options: ExecuteApiOptions = {},
+  ) {
+    this.maxRetries = options.maxRetries ?? 3;
+    this.baseDelayMs = options.baseDelayMs ?? 1000;
+    this.maxDelayMs = options.maxDelayMs ?? 30000;
+    this.sleep = options.sleep ?? ((ms: number) => delay(ms));
+  }
 
   async execute(params: ExecuteApiParams): Promise<string> {
-    logger.debug(
-      "Executing execute-sp-api tool with params:",
-      JSON.stringify(params, null, 2),
-    );
+    logger.debug("Executing sp_api_execute tool", {
+      endpoint: params.endpoint,
+      method: params.method,
+      region: params.region,
+      useRdt: Boolean(params.useRdt || params.rdtDataElements?.length),
+      parameterKeys: Object.keys(params.parameters || {}),
+    });
 
     try {
       // Find the endpoint in the catalog
@@ -197,7 +310,7 @@ export class ExecuteApiTool {
     } catch (error: unknown) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
-      logger.error("Error executing SP-API request:", error);
+      logger.error("Error executing SP-API request", { message: errorMessage });
       return this.formatError(
         `Error executing SP-API request: ${errorMessage}`,
       );
@@ -490,9 +603,6 @@ export class ExecuteApiTool {
     return undefined;
   }
 
-  // In the executeRequest method in src/tools/execute-api-tool.ts
-  // Add this before making the axios call:
-
   private async executeRequest({
     method,
     url,
@@ -509,62 +619,90 @@ export class ExecuteApiTool {
     params: ExecuteApiParams;
   }): Promise<ExecutionResult> {
     try {
-      logger.debug(`Executing ${method} request to ${url}`);
-
-      // Sign the request
-      const signedRequest = await this.authenticator.signRequest({
-        method,
-        url,
-        headers,
-        body,
-      });
-
-      // Add debug logging for the complete request
-      logger.info("==== FULL REQUEST DETAILS ====");
-      logger.info(`Method: ${signedRequest.method}`);
-      logger.info(`URL: ${signedRequest.url}`);
-      logger.info("Headers:");
-      Object.entries(signedRequest.headers).forEach(([key, value]) => {
-        // Don't log sensitive information like auth tokens
-        if (
-          key.toLowerCase().includes("token") ||
-          key.toLowerCase().includes("auth")
-        ) {
-          logger.info(`  ${key}: [REDACTED]`);
-        } else {
-          logger.info(`  ${key}: ${value}`);
-        }
-      });
-
-      if (signedRequest.body) {
-        logger.info("Body:");
-        logger.info(JSON.stringify(signedRequest.body, null, 2));
-      }
-      logger.info("============================");
-
-      // Execute the request
-      const response = await axios({
-        method: signedRequest.method,
-        url: signedRequest.url,
-        headers: signedRequest.headers,
-        data: signedRequest.body,
-        validateStatus: () => true, // Don't throw on error status codes
-      });
-
-      // Add debug logging for the response
-      logger.info("==== FULL RESPONSE DETAILS ====");
-      logger.info(`Status: ${response.status} ${response.statusText}`);
-      logger.info("Headers:");
-      Object.entries(response.headers).forEach(([key, value]) => {
-        logger.info(`  ${key}: ${value}`);
-      });
-      logger.info("Body:");
-      logger.info(JSON.stringify(response.data, null, 2));
-      logger.info("==============================");
-
-      logger.debug(
-        `Response received: ${response.status} ${response.statusText}`,
+      const parsedUrl = new URL(url);
+      const shouldUseRdt = Boolean(
+        params.useRdt ||
+        (params.rdtDataElements && params.rdtDataElements.length > 0),
       );
+      const rdtOptions: RestrictedDataTokenOptions | undefined = shouldUseRdt
+        ? {
+            baseUrl: parsedUrl.origin,
+            path: parsedUrl.pathname,
+            dataElements: params.rdtDataElements,
+          }
+        : undefined;
+
+      // Authenticate the request (LWA access token or RDT)
+      const signedRequest = await this.authenticator.signRequest(
+        {
+          method,
+          url,
+          headers,
+          body,
+        },
+        rdtOptions,
+      );
+
+      const redactedRequestHeaders = redactHeaders(signedRequest.headers);
+
+      // Log non-sensitive request metadata only (never log raw bodies or tokens)
+      logger.info(
+        `Sending SP-API request: ${signedRequest.method} ${endpoint.id}`,
+      );
+      logger.debug("SP-API request metadata", {
+        endpoint: endpoint.id,
+        method: signedRequest.method,
+        pathname: parsedUrl.pathname,
+        headers: redactedRequestHeaders,
+        hasBody: signedRequest.body !== undefined,
+        useRdt: shouldUseRdt,
+      });
+
+      // Execute the request with automatic retry + exponential backoff on 429
+      let response;
+      let retriesAttempted = 0;
+      for (let attempt = 0; ; attempt++) {
+        response = await axios({
+          method: signedRequest.method,
+          url: signedRequest.url,
+          headers: signedRequest.headers,
+          data: signedRequest.body,
+          validateStatus: () => true, // Don't throw on error status codes
+        });
+
+        if (response.status !== 429 || attempt >= this.maxRetries) {
+          break;
+        }
+
+        const delayMs = getRetryDelayMs(
+          response.headers as Record<string, any> | undefined,
+          attempt,
+          this.baseDelayMs,
+          this.maxDelayMs,
+        );
+        retriesAttempted = attempt + 1;
+        logger.warn(
+          `Rate limited (429) on ${endpoint.id}; retrying in ${delayMs}ms (attempt ${retriesAttempted}/${this.maxRetries})`,
+        );
+        await this.sleep(delayMs);
+      }
+
+      // Log non-sensitive response metadata only (never log response bodies to avoid exposing PII)
+      const requestId = getHeaderCaseInsensitive(
+        response.headers as Record<string, any> | undefined,
+        "x-amzn-requestid",
+      );
+      logger.info(
+        `Received SP-API response for ${endpoint.id}: ${response.status} ${response.statusText}`,
+        requestId ? { requestId } : null,
+      );
+      logger.debug("SP-API response metadata", {
+        endpoint: endpoint.id,
+        status: response.status,
+        statusText: response.statusText,
+        headers: redactHeaders(response.headers as Record<string, any>),
+        retriesAttempted,
+      });
 
       // Process response
       const success = response.status >= 200 && response.status < 300;
@@ -584,6 +722,8 @@ export class ExecuteApiTool {
           headers,
           body,
           endpoint,
+          shouldUseRdt,
+          params.rdtDataElements,
         );
       }
 
@@ -598,7 +738,7 @@ export class ExecuteApiTool {
           path: url,
           parameters: params.parameters,
           headers: {
-            sent: signedRequest.headers,
+            sent: redactedRequestHeaders,
             received: response.headers as Record<string, string>,
           },
           body,
@@ -621,6 +761,8 @@ export class ExecuteApiTool {
           recommendations: this.generateErrorRecommendations(
             response.status,
             response.data,
+            shouldUseRdt,
+            retriesAttempted,
           ),
         };
       }
@@ -631,7 +773,10 @@ export class ExecuteApiTool {
         error instanceof Error ? error.message : "Unknown error occurred";
       const errorCode = (error as any)?.code || "UNKNOWN_ERROR";
 
-      logger.error("Error executing SP-API request:", error);
+      logger.error("Error executing SP-API request", {
+        code: errorCode,
+        message: errorMessage,
+      });
 
       // Prepare error result
       return {
@@ -642,7 +787,7 @@ export class ExecuteApiTool {
           path: url,
           parameters: params.parameters,
           headers: {
-            sent: headers,
+            sent: redactHeaders(headers),
             received: {},
           },
           body,
@@ -665,8 +810,7 @@ export class ExecuteApiTool {
           code: errorCode,
           message: errorMessage,
           recommendations: [
-            "Verify your SP-API credentials",
-            "Check your AWS credentials if using role-based authentication",
+            "Verify your SP-API LWA credentials (SP_API_CLIENT_ID, SP_API_CLIENT_SECRET, SP_API_REFRESH_TOKEN)",
             "Make sure you have the correct permissions for this operation",
           ],
         },
@@ -923,85 +1067,97 @@ export class ExecuteApiTool {
     headers: Record<string, string>,
     body: any,
     endpoint: ApiEndpoint,
+    useRdt = false,
+    rdtDataElements?: string[],
   ): string {
-    // Generate JavaScript/Node.js code by default
+    const parsedUrl = new URL(url);
+    const rdtResource: {
+      method: string;
+      path: string;
+      dataElements?: string[];
+    } = {
+      method,
+      path: parsedUrl.pathname,
+    };
+    if (rdtDataElements && rdtDataElements.length > 0) {
+      rdtResource.dataElements = rdtDataElements;
+    }
+
+    const rdtHelper = useRdt
+      ? `
+// Request a Restricted Data Token (RDT) for legacy PII operations
+async function getRestrictedDataToken(accessToken) {
+  const response = await axios.post(
+    '${parsedUrl.origin}/tokens/2021-03-01/restrictedDataToken',
+    {
+      restrictedResources: [${JSON.stringify(rdtResource, null, 2)}]
+    },
+    {
+      headers: {
+        'x-amz-access-token': accessToken,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      }
+    }
+  );
+  return response.data.restrictedDataToken;
+}
+`
+      : "";
+
+    const tokenStep = useRdt
+      ? `    const lwaToken = await getAccessToken();
+    const accessToken = await getRestrictedDataToken(lwaToken);`
+      : `    const accessToken = await getAccessToken();`;
+
+    // Generate JavaScript/Node.js code using LWA OAuth (no AWS SigV4 required)
     return `
 // Amazon SP-API Client for ${endpoint.id}
 const axios = require('axios');
-const aws4 = require('aws4');
-const url = require('url');
 
-// Function to get and refresh access token
+// Function to obtain an LWA access token
 async function getAccessToken() {
   const params = new URLSearchParams();
   params.append('grant_type', 'refresh_token');
-  params.append('refresh_token', 'YOUR_REFRESH_TOKEN');
-  params.append('client_id', 'YOUR_CLIENT_ID');
-  params.append('client_secret', 'YOUR_CLIENT_SECRET');
-  
-  try {
-    const response = await axios.post(
-      'https://api.amazon.com/auth/o2/token',
-      params.toString(),
-      {
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded'
-        }
-      }
-    );
-    
-    return response.data.access_token;
-  } catch (error) {
-    console.error('Error refreshing token:', error.message);
-    throw error;
-  }
-}
+  params.append('refresh_token', process.env.SP_API_REFRESH_TOKEN || 'YOUR_REFRESH_TOKEN');
+  params.append('client_id', process.env.SP_API_CLIENT_ID || 'YOUR_CLIENT_ID');
+  params.append('client_secret', process.env.SP_API_CLIENT_SECRET || 'YOUR_CLIENT_SECRET');
 
+  const response = await axios.post(
+    'https://api.amazon.com/auth/o2/token',
+    params.toString(),
+    {
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded'
+      }
+    }
+  );
+
+  return response.data.access_token;
+}
+${rdtHelper}
 async function execute${this.capitalize(endpoint.id)}() {
   try {
-    // Get access token
-    const accessToken = await getAccessToken();
-    
-    // Parse URL
-    const parsedUrl = new url.URL('${url}');
-    
-    // Prepare request for signing
-    const request = {
-      host: parsedUrl.host,
+${tokenStep}
+
+    // Execute the SP-API request using the x-amz-access-token header
+    const response = await axios({
       method: '${method}',
-      path: \`\${parsedUrl.pathname}\${parsedUrl.search}\`,
+      url: '${url}',
       headers: {
         'x-amz-access-token': accessToken,
         'Content-Type': 'application/json',
         'Accept': 'application/json',
-        'User-Agent': 'YourApp/1.0.0',
-        host: parsedUrl.host
+        'User-Agent': 'YourApp/1.0.0'
       }${
         body
           ? `,
-      body: JSON.stringify(${JSON.stringify(body, null, 2)})`
+      data: ${JSON.stringify(body, null, 2)}`
           : ""
       }
-    };
-    
-    // Sign the request with AWS Signature V4
-    const signedRequest = aws4.sign(request, {
-      // Replace with your AWS credentials
-      accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-      secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-      sessionToken: process.env.AWS_SESSION_TOKEN
     });
-    
-    // Execute the request
-    const response = await axios({
-      method: '${method}',
-      url: '${url}',
-      headers: signedRequest.headers,
-      data: ${body ? "JSON.parse(signedRequest.body)" : "undefined"}
-    });
-    
+
     console.log('Response status:', response.status);
-    console.log('Response data:', JSON.stringify(response.data, null, 2));
     return response.data;
   } catch (error) {
     console.error('Error:', error.message);
@@ -1011,7 +1167,7 @@ async function execute${this.capitalize(endpoint.id)}() {
 
 // Execute the function
 execute${this.capitalize(endpoint.id)}()
-  .then(result => console.log('Operation completed successfully'))
+  .then(() => console.log('Operation completed successfully'))
   .catch(error => console.error('Operation failed:', error.message));
 `.trim();
   }
@@ -1022,6 +1178,8 @@ execute${this.capitalize(endpoint.id)}()
   private generateErrorRecommendations(
     statusCode: number,
     errorResponse: any,
+    usedRdt = false,
+    retriesAttempted = 0,
   ): string[] {
     const recommendations: string[] = [];
 
@@ -1046,6 +1204,11 @@ execute${this.capitalize(endpoint.id)}()
         recommendations.push(
           "Verify that you have the necessary roles and permissions.",
         );
+        if (!usedRdt) {
+          recommendations.push(
+            "If this legacy operation accesses PII and requires a Restricted Data Token, retry with useRdt: true (and rdtDataElements if applicable).",
+          );
+        }
         recommendations.push(
           "Check if you are using the correct marketplace ID.",
         );
@@ -1056,10 +1219,13 @@ execute${this.capitalize(endpoint.id)}()
         break;
       case 429:
         recommendations.push(
-          "You have exceeded the rate limits for this operation.",
+          retriesAttempted > 0
+            ? `You have exceeded the rate limits for this operation (failed after ${retriesAttempted} automatic retries).`
+            : "You have exceeded the rate limits for this operation.",
         );
-        recommendations.push("Implement exponential backoff and retry later.");
-        recommendations.push("Consider reducing your request frequency.");
+        recommendations.push(
+          "Wait before retrying and consider reducing your request frequency.",
+        );
         break;
       case 500:
       case 503:

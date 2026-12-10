@@ -53,7 +53,7 @@ export class SPAPIClient {
    *
    * @param {object} spec - Request specification from workflow
    * @param {string} spec.method - HTTP method (GET, POST, PUT, DELETE)
-   * @param {string} spec.path - API path (e.g., /orders/v0/orders/{orderId})
+   * @param {string} spec.path - API path (e.g., /orders/2026-01-01/orders/{orderId})
    * @param {object} spec.pathParams - Path parameter values (e.g., { orderId: "123" })
    * @param {object} spec.queryParams - Query parameters
    * @param {object} spec.body - Request body for POST/PUT
