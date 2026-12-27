@@ -10,7 +10,7 @@
  *
  * The request spec contains full endpoint details learned from SP-API Discovery MCP:
  * - method: HTTP method (GET, POST, PUT, DELETE)
- * - path: API path (e.g., /orders/v0/orders/{orderId})
+ * - path: API path (e.g., /orders/2026-01-01/orders/{orderId})
  * - pathParams: Path parameter values
  * - queryParams: Query parameters
  * - body: Request body for POST/PUT

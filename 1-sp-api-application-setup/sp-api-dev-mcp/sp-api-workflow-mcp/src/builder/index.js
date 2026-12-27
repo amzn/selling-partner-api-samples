@@ -91,7 +91,7 @@ export function createBuilderTools() {
           },
           path: {
             type: 'string',
-            description: 'Direct SP-API path with version (e.g., /orders/v0/orders/{orderId}, /inbound/fba/2024-03-20/inboundPlans). Must be the actual API endpoint path, NOT operation names.'
+            description: 'Direct SP-API path with version (e.g., /orders/2026-01-01/orders/{orderId}, /inbound/fba/2024-03-20/inboundPlans). Must be the actual API endpoint path, NOT operation names.'
           },
           path_params: {
             type: 'object',
@@ -99,7 +99,7 @@ export function createBuilderTools() {
           },
           query_params: {
             type: 'object',
-            description: 'Query parameters (e.g., { MarketplaceIds: ["ATVPDKIKX0DER"] })'
+            description: 'Query parameters (e.g., { marketplaceIds: ["ATVPDKIKX0DER"] })'
           },
           body: {
             type: 'object',

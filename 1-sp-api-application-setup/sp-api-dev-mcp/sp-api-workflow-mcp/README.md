@@ -160,8 +160,9 @@ AI: add_task_state(
   workflow_id="wf_abc123",
   state_name="GetOrder",
   method="GET",
-  path="/orders/v0/orders/{orderId}",
+  path="/orders/2026-01-01/orders/{orderId}",
   path_params={ "orderId.$": "$.input.orderId" },
+  query_params={ "includedData": ["PROCEEDS"] },
   result_path="$.orderData"
 )
 ```
@@ -171,9 +172,9 @@ AI: add_task_state(
 | Parameter | Description | Example |
 |-----------|-------------|---------|
 | `method` | HTTP method | `GET`, `POST`, `PUT`, `DELETE` |
-| `path` | API endpoint path | `/orders/v0/orders/{orderId}` |
+| `path` | API endpoint path | `/orders/2026-01-01/orders/{orderId}` |
 | `path_params` | URL path variables | `{ "orderId": "123-456" }` |
-| `query_params` | Query string params | `{ "MarketplaceIds": ["ATVPDKIKX0DER"] }` |
+| `query_params` | Query string params | `{ "marketplaceIds": ["ATVPDKIKX0DER"] }` |
 | `body` | Request body (POST/PUT) | `{ "feedType": "POST_PRODUCT_DATA" }` |
 | `result_path` | Where to store result | `$.orderData` |
 
@@ -186,7 +187,7 @@ AI: add_choice_state(
   workflow_id="wf_abc123",
   state_name="CheckValue",
   choices=[{
-    "variable": "$.orderData.OrderTotal.Amount",
+    "variable": "$.orderData.order.proceeds.grandTotal.amount",
     "comparison": "NumericGreaterThan",
     "value": 500,
     "next": "RequireApproval"
@@ -211,7 +212,7 @@ AI: add_task_state(
   state_name="RequireApproval",
   resource="callback",
   prompt="High-value order requires approval",
-  details={ "orderId.$": "$.input.orderId", "total.$": "$.orderData.OrderTotal" },
+  details={ "orderId.$": "$.input.orderId", "total.$": "$.orderData.order.proceeds.grandTotal" },
   timeout_seconds=3600
 )
 ```
@@ -225,6 +226,9 @@ You: list_pending_callbacks
 You: submit_callback(callback_id="cb_xyz789", approved=true, comment="Approved by manager")
 → Workflow resumes
 ```
+
+> [!WARNING]
+> **Human-approval enforcement:** `submit_callback` is exposed as an MCP tool on this server. If your MCP client auto-approves tool calls without asking you first, the AI model can invoke `submit_callback(..., approved=true)` and approve its own step. **Never** add `submit_callback` (or `execute_workflow`) to an `autoApprove` list — keep host-level confirmation enabled for callback submission, or handle approvals out-of-band (for example, via the [Web UI](web/)).
 
 #### Connect States
 
@@ -286,7 +290,7 @@ Use JSONPath to pass data between states:
 "orderId.$": "$.input.orderId"
 
 // Reference previous state output
-"orderTotal.$": "$.orderData.OrderTotal.Amount"
+"orderTotal.$": "$.orderData.order.proceeds.grandTotal.amount"
 
 // Static value (no .$ suffix)
 "marketplaceId": "ATVPDKIKX0DER"
@@ -401,7 +405,7 @@ AI creates:
 You: Create an order processing workflow that requires approval for orders over $500
 
 AI creates:
-1. GetOrder → calls /orders/v0/orders/{orderId}
+1. GetOrder → calls /orders/2026-01-01/orders/{orderId}
 2. CheckValue → if total > 500, go to Approval
 3. Approval → callback task, waits for human
 4. Process → marks order as processed

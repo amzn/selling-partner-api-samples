@@ -29,7 +29,7 @@ Developer assistant with 6 tools for SP-API integration:
 |------|-------------|
 | `sp_api_reference` | Search official SP-API documentation using natural language |
 | `sp_api_explore_catalog` | Browse SP-API endpoint catalog (parameters, schemas, examples) |
-| `sp_api_execute` | Execute live SP-API requests with auth and signing |
+| `sp_api_execute` | Execute live SP-API requests with LWA OAuth authentication |
 | `sp_api_generate_code_sample` | Generate code samples (Python, Java, JavaScript, C#, PHP) |
 | `sp_api_migration_assistant` | Migrate between API versions (e.g., Orders v0 to v2026-01-01) |
 | `sp_api_optimize` | Well-architected review of SP-API integration code |
@@ -80,6 +80,9 @@ Add to your MCP config file:
 ```
 
 ### Config file locations
+
+> [!WARNING]
+> Avoid adding live-execution or approval tools — especially `sp_api_execute`, `execute_workflow`, and `submit_callback` — to an MCP client's `autoApprove` list. `sp_api_execute` can invoke write operations (`POST`, `PUT`, `DELETE`) against seller data, and `submit_callback` resolves workflow human-approval gates; requiring explicit user confirmation prevents the model from executing unreviewed mutations or approving its own workflow steps.
 
 | Client | Config file |
 |--------|-------------|

@@ -7,24 +7,27 @@ A Model Context Protocol (MCP) server that provides tools for interacting with A
 ### SP-API Execute
 
 - `sp_api_execute` - Execute live Amazon SP-API requests
-  - Handles OAuth token refresh and AWS Signature V4 signing
+  - Handles LWA OAuth token refresh (`x-amz-access-token`) and optional Restricted Data Token (RDT) retrieval (`createRestrictedDataToken`) for legacy PII operations
+  - Automatically retries HTTP `429` (rate limit) responses with exponential backoff (respecting `Retry-After` and `x-amzn-RateLimit-Limit` headers)
   - Validates parameters against the API catalog
   - Builds URLs with path/query parameter substitution
   - Returns formatted responses with highlights, insights, and next steps
-  - Optionally generates Node.js code snippets
+  - Optionally generates Node.js code snippets (using LWA OAuth)
   - Supports region-based endpoint routing (NA, EU, FE)
 
 **Parameters**:
 
 | Parameter           | Required | Description                                                |
 | ------------------- | -------- | ---------------------------------------------------------- |
-| `endpoint`          | Yes      | SP-API endpoint ID (e.g., `orders_getOrders`)              |
+| `endpoint`          | Yes      | SP-API endpoint ID (e.g., `orders_searchOrders`)           |
 | `parameters`        | Yes      | Complete set of API parameters as key-value pairs          |
 | `method`            | No       | HTTP method override (`GET`, `POST`, `PUT`, `DELETE`)      |
 | `additionalHeaders` | No       | Extra request headers                                      |
 | `rawMode`           | No       | Return raw response without formatting (default: `false`)  |
 | `generateCode`      | No       | Generate a code snippet for the request (default: `false`) |
 | `region`            | No       | SP-API region. Accepts `NA` / `EU` / `FE`, or country codes (`US`, `UK`, `DE`, `JP`, etc.). Falls back to `SP_API_REGION` env var, then warns and uses `NA`. |
+| `useRdt`            | No       | Request a Restricted Data Token (RDT) via `POST /tokens/2021-03-01/restrictedDataToken` before executing the request. Needed for legacy SP-API operations that access PII; not needed for Orders API `v2026-01-01` (default: `false`). |
+| `rdtDataElements`   | No       | Optional `dataElements` array for the RDT request (e.g., `["buyerInfo", "shippingAddress"]`). Implies `useRdt: true` when provided. |
 
 ### SP-API Explore Catalog
 
@@ -44,7 +47,7 @@ A Model Context Protocol (MCP) server that provides tools for interacting with A
 | `listEndpoints`  | No       | List all available endpoints (default: `false`)                                   |
 | `listCategories` | No       | List all available categories (default: `false`)                                  |
 | `depth`          | No       | Nested object expansion depth: number or `"full"` (default: `"full"`)             |
-| `ref`            | No       | Extract specific nested object using dot notation (e.g., `Order.ShippingAddress`) |
+| `ref`            | No       | Extract specific nested object using dot notation (e.g., `Order.recipient.deliveryAddress`) |
 
 ### SP-API Reference Search
 
@@ -150,13 +153,15 @@ Supports: Python, JavaScript, Java, C#, PHP.
         "sp_api_optimize",
         "sp_api_generate_code_sample",
         "sp_api_migration_assistant",
-        "sp_api_explore_catalog",
-        "sp_api_execute"
+        "sp_api_explore_catalog"
       ]
     }
   }
 }
 ```
+
+> [!NOTE]
+> `sp_api_execute` is intentionally excluded from `autoApprove` because it executes live SP-API requests (including write operations such as `POST`, `PUT`, and `DELETE`) that can modify seller data. Leaving it out ensures your MCP client prompts for confirmation before each live call; add it to `autoApprove` only if you explicitly want to opt in.
 
 ### Environment Variables
 
@@ -170,7 +175,7 @@ Supports: Python, JavaScript, Java, C#, PHP.
 | `SP_API_OAUTH_URL`     | Optional                                   | Override OAuth token URL                                          |
 | `CATALOG_PATH`         | `sp_api_execute`, `sp_api_explore_catalog` | Path to Swagger/OpenAPI JSON files (default: `./swagger`)         |
 | `MAX_RESPONSE_TOKENS`  | Optional                                   | Max tokens before catalog responses truncate (default: `25000`)   |
-| `LOG_LEVEL`            | Optional                                   | Logging level: `error`, `warn`, `info`, `debug` (default: `info`) |
+| `LOG_LEVEL`            | Optional                                   | Logging level for stderr output: `error`, `warn`, `info`, `debug` (default: `info`). Request and response bodies are never logged to avoid exposing buyer PII. |
 
 The `sp_api_reference`, `sp_api_optimize`, `sp_api_generate_code_sample`, and `sp_api_migration_assistant` tools work locally without any credentials or environment variables. SP-API credentials are only needed when using `sp_api_execute` to make live API calls.
 
@@ -197,10 +202,10 @@ What SP-API endpoints are available for Orders?
 { "listCategories": true }
 
 // Get endpoint details with depth control
-{ "endpoint": "orders_getOrders", "depth": 2 }
+{ "endpoint": "orders_searchOrders", "depth": 2 }
 
 // Extract a specific nested schema
-{ "endpoint": "orders_getOrder", "ref": "properties.payload" }
+{ "endpoint": "orders_getOrder", "ref": "properties.order" }
 ```
 
 ### SP-API Execute
@@ -215,10 +220,10 @@ Get my recent orders from the last 7 days
 
 ```typescript
 {
-  "endpoint": "orders_getOrders",
+  "endpoint": "orders_searchOrders",
   "parameters": {
-    "MarketplaceIds": ["ATVPDKIKX0DER"],
-    "CreatedAfter": "2026-04-23T00:00:00Z"
+    "marketplaceIds": ["ATVPDKIKX0DER"],
+    "createdAfter": "2026-04-23T00:00:00.000Z"
   }
 }
 ```
@@ -227,10 +232,10 @@ Get my recent orders from the last 7 days
 
 ```typescript
 {
-  "endpoint": "orders_getOrders",
+  "endpoint": "orders_searchOrders",
   "parameters": {
-    "MarketplaceIds": ["ATVPDKIKX0DER"],
-    "CreatedAfter": "2026-04-23T00:00:00Z"
+    "marketplaceIds": ["ATVPDKIKX0DER"],
+    "createdAfter": "2026-04-23T00:00:00.000Z"
   },
   "generateCode": true
 }
