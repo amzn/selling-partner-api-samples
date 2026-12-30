@@ -76,6 +76,7 @@ Sample solutions for creating and managing product listings and content.
 * [SP-API Website](https://developer.amazonservices.com)
 * [SP-API SDK](https://github.com/amzn/selling-partner-api-sdk)
 * [SP-API Documentation](https://developer-docs.amazon.com/sp-api)
+* [Selling Partner Knowledge MCP](https://developer-docs.amazon/sp-api/docs/connect-to-selling-partner-knowledge-mcp): search and read the SP-API documentation from your AI agent
 * [SP-API Developer Support](https://developer.amazonservices.com/support)
 
 ## Security
